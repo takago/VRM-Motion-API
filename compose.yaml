@@ -19,7 +19,13 @@ services:
     networks: [generation]
     init: true
     restart: unless-stopped
-    gpus: all
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${GENERATION_GPU:-0}"]
+              capabilities: [gpu]
     environment:
       MOTION_INTERNAL: "1"
       NVIDIA_DRIVER_CAPABILITIES: compute,utility

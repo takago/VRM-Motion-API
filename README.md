@@ -10,7 +10,7 @@ Linux x86_64，Git，Make，OpenSSL，Docker Compose v2.30以降を用意しま�
 
 ### 1．サーバーで起動する
 
-標準構成は **生成がGPU，認識がCPU（M2T）** です．認識にもGPUを使う場合は，下の `make up` の行を `make up GPU=1` に置き換えます．
+標準構成は **生成がGPU 0，認識がCPU（M2T）** です．認識にもGPUを使う場合は，下の `make up` の行を `make up GPU=1` に置き換えます．
 
 ```bash
 git clone --recurse-submodules https://github.com/takago/VRM-Motion-API.git
@@ -22,6 +22,8 @@ make status
 ```
 
 `make init` がAPIキーを含む `.env` とモデル保存先を作成します．既存の設定は保持します．**GPUなしでサンプル再生だけ試す場合**は `make up` の代わりに `make up-api` を実行し，次の手順で再生ボタンを押してください．
+
+GPUを選ぶ場合は，`make init` の後で [GPUの指定](#gpuの指定) を参照してください．
 
 ### 2．ブラウザでMiloを動かす
 
@@ -79,6 +81,36 @@ sed -n 's/^MOTION_API_KEY=//p' .env
 ```bash
 docker compose --profile generation logs --tail=80 text-to-vrma
 docker compose --profile recognition logs --tail=80 vrma-to-text
+```
+
+### GPUの指定
+
+生成と認識でそれぞれ1台のGPUを選べます．生成用コンテナに複数のGPUが見えると，ARDYのテキストエンコーダが別のGPUも使い，メモリ不足になることがあります．
+
+```bash
+nvidia-smi --query-gpu=index,name,memory.total,uuid --format=csv
+```
+
+例えば生成にGPU 0，認識にGPU 1を使う場合は，プロジェクト直下の `.env` に以下を設定します．既存の `.env` は `make init` で上書きされないため，項目がなければ追記してください．
+
+```dotenv
+GENERATION_GPU=0
+RECOGNITION_GPU=1
+```
+
+各値はホスト側の番号または `GPU-` で始まるUUIDを1つ指定します．未指定・空欄の場合はどちらもGPU 0です．
+
+| 起動コマンド | 生成 | 認識 |
+|---|---|---|
+| `make up` | `GENERATION_GPU` | CPU |
+| `make up GPU=1` | `GENERATION_GPU` | `RECOGNITION_GPU` |
+
+`GPU=1` は認識のGPU利用を有効にするスイッチです．変更後は希望の起動コマンドを再実行します．再起動だけでは変更は反映されません．コンテナ内のGPU番号は振り直される場合があるので，ホストのUUIDと照合してください．
+
+```bash
+docker compose --profile generation exec text-to-vrma nvidia-smi -L
+# 認識もGPUで起動した場合のみ
+docker compose -f compose.yaml -f compose.gpu.yaml --profile recognition exec vrma-to-text nvidia-smi -L
 ```
 
 ### 認識モデルの切り替え

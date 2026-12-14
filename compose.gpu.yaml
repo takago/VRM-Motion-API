@@ -3,7 +3,13 @@ services:
     build:
       args:
         TORCH_BUILD: cu128
-    gpus: all
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${RECOGNITION_GPU:-0}"]
+              capabilities: [gpu]
     environment:
       VRMA_DEVICE: cuda
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
