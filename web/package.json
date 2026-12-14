@@ -1,0 +1,17 @@
+{
+  "name": "vrm-motion-preview",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node avatar.mjs && node licenses.mjs && esbuild app.js --bundle --minify --legal-comments=inline --outfile=../motion_api/ui/app.js",
+    "licenses": "node licenses.mjs"
+  },
+  "dependencies": {
+    "three": "0.180.0",
+    "@pixiv/three-vrm": "3.5.5",
+    "@pixiv/three-vrm-animation": "3.5.5"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.1"
+  }
+}

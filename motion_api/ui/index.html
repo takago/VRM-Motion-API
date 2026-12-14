@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Motion Studio · VRM-Motion-API</title>
+    <link rel="stylesheet" href="/ui/style.css" />
+    <script defer src="/ui/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="bar">
+        <div class="brand">
+          <svg
+            viewBox="0 0 40 40"
+            fill="none"
+            stroke="white"
+            stroke-width="3"
+            stroke-linecap="round"
+          >
+            <path d="M7 24l6-13 7 18 7-18 6 13" /></svg
+          >VRM-Motion-API
+        </div>
+        <button id="connect">
+          <i></i><span id="status">API接続</span><b data-icon="settings"></b>
+        </button>
+      </div>
+    </header>
+    <main>
+      <div class="intro">
+        <h1>Motion Studio</h1>
+        <span>モーションテスト</span>
+      </div>
+      <div class="layout">
+        <section class="player">
+          <div id="stage">
+            <div class="top">
+              <button id="avatar">
+                <b data-icon="user"></b><span id="avatarName">Milo</span
+                ><b data-icon="down"></b>
+              </button>
+              <button
+                class="icon"
+                id="home"
+                title="視点を戻す"
+                aria-label="視点を戻す"
+              >
+                <b data-icon="focus"></b>
+              </button>
+            </div>
+            <div id="loading">3Dモデルを読み込み中…</div>
+            <div class="hint">ドラッグで回転　·　スクロールで拡大</div>
+          </div>
+          <div class="media">
+            <div class="row">
+              <strong
+                ><b data-icon="wave"></b
+                ><span id="clipName">wave.vrma</span></strong
+              >
+              <div class="actions">
+                <button id="open"><b data-icon="folder"></b>VRMAを開く</button
+                ><a id="save" title="VRMAを保存" aria-label="VRMAを保存"
+                  ><b data-icon="download"></b
+                ></a>
+              </div>
+            </div>
+            <input
+              id="seek"
+              aria-label="再生位置"
+              min="0"
+              max="4"
+              value="0"
+              step=".001"
+              type="range"
+            />
+            <div class="row controls">
+              <div>
+                <button class="icon" id="rewind" title="先頭に戻る">
+                  <b data-icon="back"></b></button
+                ><button class="icon" id="play" title="再生">
+                  <b data-icon="play"></b></button
+                ><button
+                  class="icon"
+                  id="loop"
+                  aria-pressed="true"
+                  title="ループ"
+                >
+                  <b data-icon="loop"></b>
+                </button>
+              </div>
+              <output id="time">0.00 / 4.00 s</output
+              ><select id="speed" aria-label="再生速度">
+                <option value=".25">0.25×</option>
+                <option value=".5">0.5×</option>
+                <option value="1" selected>1.0×</option>
+                <option value="1.5">1.5×</option>
+                <option value="2">2.0×</option>
+              </select>
+            </div>
+          </div>
+        </section>
+        <aside>
+          <section>
+            <h2><b data-icon="spark"></b>モーション生成<small>ARDY</small></h2>
+            <label for="prompt">動作の指示</label>
+            <textarea id="prompt" rows="3" maxlength="3000">
+Wave your right hand and then lower it.</textarea>
+            <div class="options">
+              <label
+                >長さ（秒）<input
+                  id="duration"
+                  type="number"
+                  min="0.2"
+                  step="0.1"
+                  value="4"
+                  max="60"
+              /></label>
+              <label
+                >Steps<input
+                  id="steps"
+                  type="number"
+                  min="1"
+                  max="10"
+                  value="4"
+              /></label>
+            </div>
+            <button class="primary" id="generate">
+              <b data-icon="spark"></b>生成して再生
+            </button>
+          </section>
+          <section>
+            <h2><b data-icon="scan"></b>動作認識</h2>
+            <div class="options">
+              <select id="model" aria-label="認識モデル">
+                <option value="mg-motionllm-m2t">M2T · 通常</option>
+                <option value="mg-motionllm-m2dt">M2DT · 詳細</option></select
+              ><button id="describe">解析する</button>
+            </div>
+            <div id="result" aria-live="polite">
+              再生する動作を英文で説明します．
+            </div>
+          </section>
+        </aside>
+      </div>
+      <div class="footer">
+        <label
+          ><input type="checkbox" id="stream" checked /> SSEストリーム</label
+        ><span id="message" role="status"></span
+        ><button id="stop" hidden>中止</button>
+      </div>
+    </main>
+    <dialog id="choose">
+      <h2>プレビュー設定<button id="dismiss" class="icon">×</button></h2>
+      <button id="userModel">手持ちのVRMを開く</button
+      ><button id="defaultModel">Miloに戻す</button
+      ><button id="resetWave">手を振るサンプルを再生</button>
+      <p>
+        VRMはブラウザ内で読み込みます．VRMとVRMAはプレビュー画面にドロップすることもできます．
+      </p>
+    </dialog>
+    <dialog id="auth">
+      <form id="login">
+        <h2>API接続<button type="button" id="close" class="icon">×</button></h2>
+        <label for="key">MOTION_API_KEY</label
+        ><input
+          type="password"
+          id="key"
+          autocomplete="off"
+          required
+          placeholder="APIキーを入力"
+        />
+        <p>キーはこのページのメモリだけに保持します．</p>
+        <p id="authError" role="alert"></p>
+        <button class="primary" id="check">接続を確認</button
+        ><button type="button" id="logout">切断</button>
+      </form>
+    </dialog>
+    <input hidden id="vrm" type="file" accept=".vrm" /><input
+      hidden
+      id="vrma"
+      type="file"
+      accept=".vrma"
+    />
+  </body>
+</html>

@@ -5,6 +5,7 @@ import hmac
 import json
 import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Literal
 from urllib.parse import urlencode, urlsplit
 
@@ -18,7 +19,8 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from starlette.datastructures import Headers
 from websockets.asyncio.client import connect
@@ -55,6 +57,27 @@ class Access:
             return await self.app(scope, receive, send)
         headers = Headers(scope=scope)
         ws = scope["type"] == "websocket"
+        if (
+            not ws
+            and scope["method"] in ("GET", "HEAD")
+            and (scope["path"] == "/" or scope["path"].startswith("/ui/"))
+        ):
+
+            async def secure(message):
+                if message["type"] == "http.response.start":
+                    message["headers"].extend(
+                        [
+                            (
+                                b"content-security-policy",
+                                b"default-src 'self'; img-src 'self' blob: data:; connect-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+                            ),
+                            (b"x-content-type-options", b"nosniff"),
+                            (b"cache-control", b"no-cache"),
+                        ]
+                    )
+                await send(message)
+
+            return await self.app(scope, receive, secure)
         if scope["path"] != "/livez":
             expected = scope["app"].state.auth
             if not hmac.compare_digest(
@@ -422,3 +445,12 @@ async def realtime(
     except (OSError, WebSocketException, TimeoutError):
         await ws.send_json({"type": "error", "detail": "Recognition connection failed"})
         await ws.close(1011)
+
+
+UI = Path(__file__).with_name("ui")
+app.mount("/ui", StaticFiles(directory=UI), name="ui")
+
+
+@app.get("/", include_in_schema=False)
+async def studio():
+    return FileResponse(UI / "index.html")
