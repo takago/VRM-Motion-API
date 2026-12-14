@@ -1,0 +1,59 @@
+services:
+  motion-api:
+    build: .
+    restart: unless-stopped
+    init: true
+    ports:
+      - "${MOTION_HOST:-127.0.0.1}:${MOTION_PORT:-28003}:28003"
+    environment:
+      MOTION_API_KEY: "${MOTION_API_KEY:?Run make init}"
+      TEXT_TO_VRMA_URL: "${TEXT_TO_VRMA_URL-http://text-to-vrma:8787}"
+      VRMA_TO_TEXT_URL: "${VRMA_TO_TEXT_URL-http://vrma-to-text:28002}"
+      TEXT_TO_MOTION_API_TOKEN: "${TEXT_TO_MOTION_API_TOKEN:-}"
+      VRMA_TO_TEXT_API_KEY: "${VRMA_TO_TEXT_API_KEY:-}"
+    networks: [generation, recognition]
+  text-to-vrma:
+    profiles: [generation]
+    build: ./backends/text-to-vrma
+    networks: [generation]
+    init: true
+    restart: unless-stopped
+    gpus: all
+    environment:
+      MOTION_INTERNAL: "1"
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    volumes:
+      - ardy-data:/data
+    healthcheck:
+      test: ["CMD","node","/app/tools/docker-health.mjs"]
+      interval: 30s
+      timeout: 10s
+      start_period: 10m
+    stop_grace_period: 45s
+  vrma-to-text:
+    profiles: [recognition]
+    build:
+      context: ./backends/vrma-to-text
+      args:
+        TORCH_BUILD: cpu
+    networks: [recognition]
+    init: true
+    restart: unless-stopped
+    user: "${VRMA_UID:-1000}:${VRMA_GID:-1000}"
+    environment:
+      MOTION_INTERNAL: "1"
+      VRMA_DEVICE: cpu
+      VRMA_MODE: "${VRMA_MODE:-m2t}"
+      VRMA_OFFLINE: "${VRMA_OFFLINE:-0}"
+    volumes:
+      - type: bind
+        source: "${VRMA_MODEL_DIR:-./models}"
+        target: /models
+        bind:
+          create_host_path: false
+    stop_grace_period: 60s
+networks:
+  generation: {}
+  recognition: {}
+volumes:
+  ardy-data: {}

@@ -1,0 +1,6 @@
+[submodule "backends/text-to-vrma"]
+	path = backends/text-to-vrma
+	url = https://github.com/takago/text-to-vrma.git
+[submodule "backends/vrma-to-text"]
+	path = backends/vrma-to-text
+	url = https://github.com/takago/vrma-to-text.git
