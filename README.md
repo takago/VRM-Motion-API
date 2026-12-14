@@ -4,6 +4,26 @@ VRMAの生成と動作認識を1つのURLで利用するためのゲートウェ
 
 OpenAI互換のモデル一覧とBearer認証を採用しています．`/v1/motions/*` は本プロジェクトの独自拡張です．Chat Completionsの代替やLLMへの自動ツール登録は行いません．
 
+## システム構成
+
+標準構成でホストに公開するのは **VRM-Motion-APIの28003番ポート** だけです．クライアントは同じ接続先とAPIキーで生成・認識の両方を使えます．
+
+```mermaid
+flowchart TB
+    client["VRMアプリ・curl"] -->|直接接続| api
+    client -.->|任意| gateway["OpenAI-Compat-Gateway"]
+    gateway -.->|パススルー| api
+    subgraph stack["Docker Compose"]
+        api["VRM-Motion-API · 28003<br/>Bearer認証・リクエスト振り分け"]
+        api -->|生成用ネットワーク| gen["text-to-vrma · 8787<br/>ARDY · GPU"]
+        api -->|認識用ネットワーク| rec["vrma-to-text · 28002<br/>MG-MotionLLM · CPU / GPU"]
+        gen --- weights[("生成モデル<br/>Dockerボリューム")]
+        rec --- files[("認識モデル<br/>ホストの models/")]
+    end
+```
+
+実線は直接接続，破線は既存のゲートウェイを経由する場合の経路です．内部の2サービスはそれぞれ専用ネットワークでAPIと通信します．外部の推論サーバーを利用する場合は，[設定](#設定)で接続先と認証キーを指定します．
+
 ## 起動
 
 Linux x86_64，Git，Make，OpenSSL，Docker Compose v2.30以降を想定しています．ローカル生成にはNVIDIA GPUとNVIDIA Container Toolkitが必要です．
@@ -54,6 +74,26 @@ curl -fsS -H "Authorization: Bearer $KEY" "$BASE/v1/models"
 
 `/health` は各バックエンドのHTTP応答を照会し，片方が応答しなくてももう片方を利用できます．全有効サービスが応答すればok，一部のみならdegraded，利用可能なサービスがなければunavailableです．`/v1/models` は応答したサービスのモデルを一覧表示します．生成側はAPIが起動していてもARDYの準備中の場合があるため，`make status` で生成コンテナのhealthy表示も確認してください．
 
+### 生成した動きを再認識する流れ
+
+生成と認識は別々に呼び出せます．両方を組み合わせる場合は，クライアントが生成結果を受け取り，認識したいVRMAを次のリクエストで送ります．
+
+```mermaid
+sequenceDiagram
+    participant C as クライアント
+    participant A as VRM-Motion-API
+    participant G as text-to-vrma
+    participant R as vrma-to-text
+    C->>A: POST /v1/motions/generations
+    A->>G: POST /v1/motions
+    G-->>A: VRMAバイナリ
+    A-->>C: wave.vrma
+    C->>A: POST /v1/motions/descriptions
+    A->>R: POST /v1/motions/describe
+    R-->>A: 動作の英文と区間情報
+    A-->>C: JSON（text，duration，segmentsなど）
+```
+
 ### テキストからVRMAを生成
 
 ```bash
@@ -94,6 +134,22 @@ docker compose --profile recognition exec -e VRMA_TO_TEXT_API_KEY="$KEY" vrma-to
 ```
 
 クライアントはAuthorizationヘッダーで認証します．Origin付きのブラウザー接続は拒否します．ready受信後に1メッセージにつき独立したVRMAをバイナリで1本送ります（各10秒，16 MiB以内）．境界姿勢と腰の座標系をそろえてください．生成側の途中のchunkをそのまま送ることはできません．終了時は `{"type":"end"}` をテキストで送信し，doneを待ちます．`policy=latest` は最新優先，`all` は全区間です．`model` はファイル認識と同じ名前をクエリに指定できます．
+
+### ストリームの選び方
+
+```mermaid
+flowchart TD
+    task{"何を処理する？"}
+    task -->|テキストから動作を生成| gen["POST /v1/motions/generations<br/>stream=true"]
+    task -->|動作を認識| input{"入力は完成済み？"}
+    gen -->|SSE| result["meta → chunk → final<br/>完成版はfinalから取得"]
+    input -->|完成したファイル| file["POST /v1/motions/descriptions<br/>stream=true"]
+    input -->|順次届くVRMA| live["WebSocket<br/>/v1/motions/realtime"]
+    file -->|SSE| captions["区間ごとの英文 → [DONE]"]
+    live -->|双方向通信| updates["VRMAを送信しながら英文を受信<br/>endを送信 → doneを受信"]
+```
+
+生成側の `chunk` は関節トラックのJSONです．認識側のWebSocketには，単独で再生できるVRMAを送ります．生成結果をファイルとして再認識する場合は，`final.vrma_base64` をデコードして使います．
 
 ## テストと開発
 
