@@ -450,3 +450,51 @@ dialog p {
   max-height: 95dvh;
   overflow: auto;
 }
+
+.credits,
+.credits nav,
+.credits nav div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+}
+.credits {
+  justify-content: space-between;
+  gap: 14px 24px;
+  padding: 20px 0 26px;
+  border-top: 1px solid var(--line);
+  color: #566d78;
+  font-size: 13px;
+}
+.lab {
+  min-width: 0;
+}
+.lab span {
+  display: block;
+  color: #192c37;
+  font-size: 15px;
+  font-weight: 750;
+  letter-spacing: 1px;
+}
+.credits nav {
+  flex-direction: column;
+  align-items: flex-start;
+  font-size: 12px;
+}
+.credits a {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-weight: 500;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+.credits a:hover,
+.credits a:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
