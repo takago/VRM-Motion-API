@@ -85,7 +85,9 @@ docker compose --profile recognition logs --tail=80 vrma-to-text
 
 ### GPUの指定
 
-生成と認識でそれぞれ1台のGPUを選べます．生成用コンテナに複数のGPUが見えると，ARDYのテキストエンコーダが別のGPUも使い，メモリ不足になることがあります．
+生成と認識でそれぞれ1台のGPUを選べます．生成コンテナには指定したGPUだけを公開します．さらに，text-to-vrma側でもLLM2Vecが推論時にロード先のデバイスを使い続けるようにしています．
+
+v0.7.1からの更新では，`make update` でサブモジュールを更新し，従来の構成に合わせて `make up` または `make up GPU=1` で再ビルドしてください．保存済みのモデルはそのまま利用できます．
 
 ```bash
 nvidia-smi --query-gpu=index,name,memory.total,uuid --format=csv
