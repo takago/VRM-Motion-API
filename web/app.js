@@ -41,6 +41,7 @@ let renderer,
   clip,
   mixer,
   action,
+  outgoing,
   blob,
   currentTime = 0,
   playing = false,
@@ -119,13 +120,18 @@ function setup() {
     if (playing && clip) {
       let next = currentTime + dt * Number($("speed").value);
       if (next >= clip.duration) {
-        if (loop) next %= clip.duration;
+        if (loop && !demo) next %= clip.duration;
         else {
           next = clip.duration;
           play(false);
         }
       }
       seek(next);
+      if (demo && !playing) {
+        demo.ended = true;
+        updatePads();
+        advance();
+      }
     }
     if (vrm) {
       vrm.update(dt);
@@ -158,7 +164,19 @@ function seek(value) {
   if (!clip) return;
   currentTime = value;
   action.paused = false;
-  mixer.setTime(value);
+  if (outgoing) {
+    const weight = Math.min(1, value / Math.min(0.32, clip.duration / 2));
+    action.setEffectiveWeight(weight);
+    outgoing.setEffectiveWeight(1 - weight);
+    if (weight === 1) {
+      const previous = outgoing.getClip();
+      outgoing.stop();
+      mixer.uncacheClip(previous);
+      outgoing = null;
+    }
+  }
+  action.time = value;
+  mixer.update(0);
   $("seek").value = value;
   $("time").textContent =
     value.toFixed(2) + " / " + clip.duration.toFixed(2) + " s";
@@ -179,11 +197,17 @@ function activate(model, motion, autoplay, position) {
   const next = createVRMAnimationClip(motion, model);
   if (!(next.duration > 0) || !next.tracks.length)
     throw Error("再生できるトラックがありません");
-  mixer?.stopAllAction();
+  if (demo?.current != null) {
+    outgoing = action;
+    outgoing.paused = true;
+  } else {
+    mixer?.stopAllAction();
+    outgoing = null;
+    mixer = new T.AnimationMixer(model.scene);
+  }
   vrm = model;
   animation = motion;
   clip = next;
-  mixer = new T.AnimationMixer(model.scene);
   action = mixer.clipAction(clip);
   action.setLoop(T.LoopOnce, 1);
   action.clampWhenFinished = true;
@@ -215,12 +239,18 @@ async function avatar(file) {
   $("avatarName").textContent = file.name?.replace(/\.vrm$/i, "") || "Milo";
   home();
 }
-async function motion(file, autoplay = true) {
+async function readMotion(file) {
   if (file.size > 128 * 1024 * 1024)
     throw Error("ファイルが128 MiBを超えています");
   const data = await load(await file.arrayBuffer());
   const anim = data.userData.vrmAnimations?.[0];
   if (!anim || !vrm) throw Error("VRMAを読み込めません");
+  return anim;
+}
+async function motion(file, autoplay = true) {
+  showMotion(file, await readMotion(file), autoplay);
+}
+function showMotion(file, anim, autoplay) {
   activate(vrm, anim, autoplay, autoplay ? 0 : 0.78);
   if (blob) URL.revokeObjectURL($("save").href);
   blob = file;
@@ -231,20 +261,26 @@ async function motion(file, autoplay = true) {
   $("result").textContent =
     "このモーションを解析すると，ここに説明が表示されます．";
   $("result").className = "";
-  home();
+  if (!demo) home();
 }
 function lock() {
   for (const id of [
     "open",
     "avatar",
     "generate",
+    "manualMode",
+    "autoMode",
     "describe",
     "connect",
     "stream",
     "model",
   ])
     $(id).disabled = busy || loading;
-  $("stop").hidden = !busy;
+  $("stop").hidden = !busy || !!demo;
+  $("shuffle").disabled = !demo && (busy || loading);
+  for (const id of ["loop", "play", "seek", "rewind", "duration", "steps"])
+    $(id).disabled = !!demo;
+  for (const pad of pads) pad.disabled = $("shuffle").disabled;
 }
 async function local(fn) {
   if (loading || busy) return;
@@ -391,6 +427,176 @@ async function events(response, callback) {
   }
   throw Error("終了通知が届きませんでした");
 }
+function validSettings() {
+  return ["steps", "duration"].every(
+    (id) => $(id).value && $(id).reportValidity(),
+  );
+}
+
+async function generateFile(input, signal, name) {
+  const body = {
+    input,
+    steps: Number($("steps").value),
+    duration: Number($("duration").value),
+    stream: $("stream").checked,
+  };
+  if (!body.input || !validSettings())
+    throw Error("生成条件を確認してください");
+  msg("生成中…");
+  const res = await api("/v1/motions/generations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+  let raw;
+  if (body.stream) {
+    let count = 0;
+    await events(res, (e) => {
+      if (!signal.aborted && e.type === "chunk")
+        msg("生成中　" + ++count + " チャンク受信");
+      if (e.type === "final")
+        raw = Uint8Array.from(atob(e.vrma_base64), (x) => x.charCodeAt(0));
+    });
+    if (!raw) throw Error("VRMAが届きませんでした");
+  } else raw = await res.blob();
+  signal.throwIfAborted();
+  return new File([raw], name);
+}
+const choices = [
+  ["手を振る", "Wave your right hand in greeting, then lower it."],
+  ["お辞儀", "Bow politely from the waist, then stand upright."],
+  ["背伸び", "Stretch both arms high above your head, then lower them."],
+  ["拍手", "Clap your hands several times at chest height, then relax."],
+  ["左を指す", "Point to your left with your left arm, then lower it."],
+  ["肩をすくめる", "Shrug both shoulders with palms up, then relax."],
+  ["見回す", "Look left and right turning your upper body, then face forward."],
+  ["ガッツポーズ", "Pump your right fist in celebration, then lower your arm."],
+];
+let demo = null;
+const pads = choices.map(([name, prompt], index) => {
+  const button = document.createElement("button");
+  button.textContent = name;
+  button.title = prompt;
+  button.append(document.createElement("small"));
+  button.onclick = () => {
+    if (!demo) return startDemo(index);
+    if (demo.current === index || demo.next === index) return;
+    demo.next = index;
+    demo.ready = null;
+    updatePads();
+    prepare(demo);
+  };
+  $("pads").append(button);
+  return button;
+});
+
+function updatePads() {
+  pads.forEach((button, i) => {
+    const state =
+      i === demo?.current
+        ? playing
+          ? "再生中"
+          : "待機中"
+        : i !== demo?.next
+          ? ""
+          : demo.ready
+            ? "次に再生"
+            : demo.fetching === i
+              ? "生成中"
+              : "予約済み";
+    button.dataset.state = state;
+    button.lastChild.textContent = state;
+  });
+}
+
+function changeMode(auto) {
+  $("manualPanel").hidden = auto;
+  $("autoPanel").hidden = !auto;
+  $("manualMode").setAttribute("aria-pressed", String(!auto));
+  $("autoMode").setAttribute("aria-pressed", String(auto));
+  $("generate").hidden = auto;
+  $("shuffle").hidden = !auto;
+}
+$("manualMode").onclick = () => changeMode(false);
+$("autoMode").onclick = () => changeMode(true);
+$("shuffle").onclick = () => (demo ? stopDemo() : startDemo());
+
+function randomChoice(current) {
+  const options = choices.map((_, i) => i).filter((i) => i !== current);
+  return options[Math.floor(Math.random() * options.length)];
+}
+
+function startDemo(first = randomChoice()) {
+  if (!key) return $("connect").click();
+  if (!vrm || busy || loading) return;
+  if (!validSettings()) return msg("生成条件を確認してください", true);
+  play(false);
+  controller = new AbortController();
+  demo = {
+    current: null,
+    next: first,
+    fetching: null,
+    signal: controller.signal,
+  };
+  busy = true;
+  lock();
+  $("shuffle").textContent = "連続生成を停止";
+  prepare(demo);
+}
+
+function stopDemo(error) {
+  controller.abort();
+  demo = null;
+  busy = false;
+  play(false);
+  updatePads();
+  lock();
+  $("shuffle").textContent = "おまかせ開始";
+  msg(error ? error.message : "連続生成を停止しました", Boolean(error));
+}
+
+// Keep at most one request and one prepared clip. A manual choice supersedes
+// an in-flight random choice without launching concurrent GPU jobs.
+async function prepare(session) {
+  if (session.fetching !== null) return;
+  const index = session.next;
+  session.fetching = index;
+  updatePads();
+  try {
+    const file = await generateFile(
+      choices[index][1],
+      session.signal,
+      choices[index][0] + ".vrma",
+    );
+    const anim = await readMotion(file);
+    if (demo !== session) return;
+    session.fetching = null;
+    if (index !== session.next) return prepare(session);
+    session.ready = { file, anim };
+    updatePads();
+    msg(choices[index][0] + " の生成完了");
+    if (session.current === null || session.ended) advance();
+  } catch (error) {
+    if (demo === session) stopDemo(error);
+  }
+}
+function advance() {
+  if (!demo.ready) return;
+  const { file, anim } = demo.ready;
+  try {
+    showMotion(file, anim, true);
+  } catch (error) {
+    stopDemo(error);
+    return;
+  }
+  demo.current = demo.next;
+  demo.next = randomChoice(demo.current);
+  demo.ready = null;
+  demo.ended = false;
+  prepare(demo);
+}
+
 async function run(isGen) {
   if (!key) {
     $("connect").click();
@@ -408,38 +614,12 @@ async function run(isGen) {
   const start = performance.now();
   try {
     if (isGen) {
-      const body = {
-        input: $("prompt").value.trim(),
-        steps: Number($("steps").value),
-        duration: Number($("duration").value),
-        stream,
-      };
-      if (
-        !body.input ||
-        !$("steps").value ||
-        !$("duration").value ||
-        !$("steps").reportValidity() ||
-        !$("duration").reportValidity()
-      )
-        throw Error("生成条件を確認してください");
-      msg("生成中…");
-      const res = await api("/v1/motions/generations", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+      const file = await generateFile(
+        $("prompt").value.trim(),
         signal,
-      });
-      let raw;
-      if (stream) {
-        let count = 0;
-        await events(res, (e) => {
-          if (e.type === "chunk") msg("生成中　" + ++count + " チャンク受信");
-          if (e.type === "final")
-            raw = Uint8Array.from(atob(e.vrma_base64), (x) => x.charCodeAt(0));
-        });
-        if (!raw) throw Error("VRMAが届きませんでした");
-      } else raw = await res.blob();
-      await motion(new File([raw], "generated.vrma"));
+        "generated.vrma",
+      );
+      await motion(file);
     } else {
       const form = new FormData();
       form.append("file", blob, "motion.vrma");

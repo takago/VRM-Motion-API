@@ -102,9 +102,19 @@
         <aside>
           <section>
             <h2><b data-icon="spark"></b>モーション生成<small>ARDY</small></h2>
+            <div class="modes" role="group" aria-label="生成モード">
+              <button id="manualMode" aria-pressed="true">文章入力</button>
+              <button id="autoMode" aria-pressed="false">おまかせ連続</button>
+            </div>
+            <div id="autoPanel" hidden>
+              <div id="pads" aria-live="polite"></div>
+              <p>自動で抽選します．ボタンを押すと次の動作を指定できます．</p>
+            </div>
+            <div id="manualPanel">
             <label for="prompt">動作の指示</label>
             <textarea id="prompt" rows="3" maxlength="3000">
 Wave your right hand and then lower it.</textarea>
+            </div>
             <div class="options">
               <label
                 >長さ（秒）<input
@@ -124,6 +134,7 @@ Wave your right hand and then lower it.</textarea>
                   value="4"
               /></label>
             </div>
+            <button class="primary" id="shuffle" hidden>おまかせ開始</button>
             <button class="primary" id="generate">
               <b data-icon="spark"></b>生成して再生
             </button>

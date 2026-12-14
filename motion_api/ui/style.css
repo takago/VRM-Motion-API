@@ -311,7 +311,7 @@ textarea {
 .options select {
   flex: 1.45;
 }
-textarea + .options {
+#manualPanel + .options {
   margin: 13px 0 18px;
 }
 .primary {
@@ -497,4 +497,46 @@ dialog p {
 .credits a:focus-visible {
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+.modes, #pads {
+  display:grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap:6px;
+}
+.modes {
+  margin-bottom:14px;
+  background:#eef3f4;
+  border-radius:10px;
+  padding:4px;
+}
+.modes button {
+  padding:6px 2px;
+  font-size:13px;
+  background:transparent;
+  border-color:transparent;
+  color:#546b74;
+}
+.modes button[aria-pressed="true"] {
+  background:white;
+  color:var(--accent);
+  box-shadow:0 1px 4px #16344a20;
+}
+#pads button {
+  padding:8px;
+  font-size:13px;
+  justify-content:space-between;
+  gap:2px;
+}
+#pads small {font-size:10px;}
+#pads [data-state="再生中"] {background:#087958;color:white;border-color:#087958}
+#pads [data-state="生成中"] {background:#fff0da;color:#934300;border-color:#eb9938}
+#pads [data-state="予約済み"],#pads [data-state="次に再生"] {background:#e7f1ff;color:#245798;border-color:#82a9dd}
+#autoPanel p {font-size:12px;color:#516971;margin:9px 0 0;}
+.modes button:disabled {opacity:1;cursor:default;}
+#shuffle:enabled {font-weight:650}
+@media(min-width:821px) and (max-width:1030px){
+  #pads button {padding:8px 4px;font-size:12px;}
+}
+@media(max-width:400px){
+  #pads button {flex-direction:column;padding:4px;min-height:47px;}
 }
