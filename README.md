@@ -1,29 +1,56 @@
 # VRM-Motion-API
 
-VRMAの生成と動作認識を1つのURLで利用するためのゲートウェイです．[text-to-vrma](https://github.com/takago/text-to-vrma) と [vrma-to-text](https://github.com/takago/vrma-to-text) は独立したプロセスで動きます．API本体はCPUだけで動作し，生成・認識モデルをロードしません．
+文章からVRMアニメーション（VRMA）を生成し，その動きを英文で説明できます．ブラウザの **Motion Studio** にはアバター「Milo」と手振りのサンプルが付属します．
 
-OpenAI互換のモデル一覧とBearer認証を採用しています．`/v1/motions/*` は本プロジェクトの独自拡張です．Chat Completionsの代替やLLMへの自動ツール登録は行いません．
+[クイックスタート](#クイックスタート) · [おまかせ連続](#おまかせ連続) · [起動と停止](#起動と停止) · [困ったとき](#困ったとき) · [認識モデルの切り替え](#認識モデルの切り替え) · [RESTとストリーミング](#restとストリーミング) · [MCP](#mcpサーバー) · [システム構成](#システム構成)
 
-## Motion Studio
+## クイックスタート
 
-ブラウザからVRMを動かし，生成結果と動作認識を同じ画面で確認できます．
+Linux x86_64，Git，Make，OpenSSL，Docker Compose v2.30以降を用意します．モーション生成にはNVIDIA GPUとNVIDIA Container Toolkitを使います．
+
+### 1．サーバーで起動する
+
+標準構成は **生成がGPU，認識がCPU（M2T）** です．認識にもGPUを使う場合は，下の `make up` の行を `make up GPU=1` に置き換えます．
+
+```bash
+git clone --recurse-submodules https://github.com/takago/VRM-Motion-API.git
+cd VRM-Motion-API
+make init
+make config
+make up
+make status
+```
+
+`make init` がAPIキーを含む `.env` とモデル保存先を作成します．既存の設定は保持します．**GPUなしでサンプル再生だけ試す場合**は `make up` の代わりに `make up-api` を実行し，次の手順で再生ボタンを押してください．
+
+### 2．ブラウザでMiloを動かす
+
+同じPCなら [Motion Studio](http://127.0.0.1:28003/) をWebGL 2対応ブラウザで開きます．別のPCなら，手元のPCで次のコマンドの接続先を書き換えて実行し，SSHを開いたまま同じリンクにアクセスします．
+
+```bash
+ssh -N -L 28003:127.0.0.1:28003 ユーザー名@サーバー名
+```
+
+再生ボタンを押すとMiloが4秒間手を振ります．このサンプルはAPIキーを入力する前でも再生できます．
+
+### 3．手を振る動作を生成して解析する
+
+> **初回はモデルのダウンロードと読み込みに時間がかかります．** WebUIが開いても準備中の場合があります．サーバーで `make status` を実行し，生成用の `text-to-vrma` と認識用の `vrma-to-text` がそれぞれ `healthy` になるのを待ちます．`make logs` で進捗を確認し，Ctrl+Cでログ表示を終了できます．
+
+サーバーの `VRM-Motion-API` ディレクトリで，次のコマンドを実行してAPIキーを表示します．
+
+```bash
+sed -n 's/^MOTION_API_KEY=//p' .env
+```
+
+1. 右上の「API接続」にキーを貼り付け，「接続を確認」を押します．キーはページのメモリ内に保持されます．
+2. 「文章入力」で `Wave your right hand and then lower it.` を指定し，長さ **4秒**，Steps **4** で「生成して再生」を押します．
+3. 再生を確認したら「動作認識」で **M2T · 通常** を選び，「解析する」を押します．生成したVRMAの説明が英文で表示されます．
+4. 「VRMAを開く」の隣にあるダウンロードボタンで，生成したファイルを保存できます．
 
 ![Motion Studioで右手を振るMilo](docs/motion-studio.png)
 
-### サンプルを再生する
-
-初回は `make init` を実行し，`make up-api` でAPIだけを起動します．すでに全サービスを起動している場合はそのまま使えます．[Motion Studio](http://127.0.0.1:28003/) をWebGL 2対応のブラウザで開き，再生ボタンを押します．同梱のロボット型VRM「Milo」と4秒の手振り動作はAPIキーやGPU推論サーバーがなくてもプレビューできます．サーバー起動には従来どおり `.env` のキー設定が必要です．
-
-- アバター名を押すと手持ちのVRMに切り替えたり，Miloに戻したりできます．VRMとVRMAはプレビュー領域へのドロップにも対応します．VRMはブラウザ内で処理します．外部のテクスチャを参照するファイルには対応していません．
-- ドラッグで回転，ホイールでズーム，右上のボタンで視点を戻します．再生位置，ループ，速度（0.25〜2倍）を変更できます．
-- 「VRMAを開く」の横のダウンロードボタンで，現在読み込んでいるVRMAを保存できます．
-
-### 生成・認識をテストする
-
-1. [起動](#起動)の手順で必要なサービスを起動します．右上の「API接続」で `.env` の `MOTION_API_KEY` の値を入力します．キーはページのメモリ内だけに保持し，サーバーから自動取得しません．
-2. 初回は[モデルのダウンロードと読み込み](#初回起動時のモデル準備)が完了するまで待ちます．動作の指示，長さ，Stepsを指定して「生成して再生」を押します．SSE有効時は受信したチャンク数を表示し，最終VRMAを受信すると再生します．
-3. 「解析する」で現在のVRMAファイル全体を送信します．SSE有効時は解析区間ごとに結果を表示します．M2DTを使う場合は認識サーバーの設定を `VRMA_MODE=both` または `m2dt` にしてください．
-4. 画面下部のSSEをオフにすると通常のREST応答を試せます．WebSocketは[連続認識のテスト](#websocketで連続認識)を利用してください．
+## Motion Studio
 
 ### おまかせ連続
 
@@ -33,84 +60,49 @@ OpenAI互換のモデル一覧とBearer認証を採用しています．`/v1/mot
 - 再生中に次の1件を先行生成します．SSE使用時も各VRMAの完成後に再生します．生成が間に合わない場合は，最後の姿勢で待機します．
 - 「連続生成を停止」で再生と受信を止めます．保存と解析の対象はプレーヤーに表示中の1件です．
 
-WebUI用のJavaScript，モデル，サンプルはリポジトリに収録しているため，起動時にNode.jsや外部CDNは必要ありません．開発時はNode.js 22以降で `cd web && npm ci && npm run build` を実行すると，描画用スクリプトとMiloを再生成できます．[依存ライブラリのライセンス](motion_api/ui/NOTICE.txt) も同梱しています．
+### ファイルと再生操作
 
-## MCPサーバー
+- アバター名を押すと手持ちのVRMに切り替えたり，Miloに戻したりできます．VRMとVRMAはプレビュー領域へのドロップにも対応します．VRMはブラウザ内で処理します．外部のテクスチャを参照するファイルには対応していません．
+- ドラッグで回転，ホイールでズーム，右上のボタンで視点を戻します．再生位置，ループ，速度（0.25〜2倍）を変更できます．
+- 画面下部の「SSEストリーム」をオンにすると，生成中は受信チャンク数，認識中は区間ごとの英文が表示されます．オフにすると結果をまとめて受け取ります．
 
-MCPクライアントから生成・認識を呼び出せます．接続方式は **Streamable HTTP**，URLは `http://127.0.0.1:28003/mcp`，HTTPヘッダーは `Authorization: Bearer <MOTION_API_KEYの値>` です．同じホスト上のクライアントを想定しています．別コンテナから接続する場合は到達可能なホスト名を指定してください．APIキーはクライアントの認証設定にのみ登録してください．Originヘッダー付きのブラウザからの直接接続は拒否します．
+## 困ったとき
 
-既存環境は `make up-api` でAPIを再ビルドし，`make test-mcp` で初期化，ツール一覧，バックエンドの状態を確認できます．このテストは推論を実行しません．生成・認識にはそれぞれのバックエンドを起動してください．
+| 症状 | 確認と対処 |
+|---|---|
+| ブラウザで開けない | サーバーで `curl -fsS http://127.0.0.1:28003/livez` を実行します．`{"status":"ok"}` が返る場合は，ブラウザ側のSSH転送とポート番号を確認します． |
+| サンプルは動くが生成できない | `make status` で `text-to-vrma` を確認します．`starting` なら `make logs` でモデル取得の進捗を確認します．`make up-api` だけで起動した場合は `make up` で両バックエンドも起動します． |
+| `401` またはAPIキーのエラー | サーバーの `.env` から `MOTION_API_KEY` の値だけをコピーし，「API接続」で再入力します． |
+| M2DTを選ぶと `409 Backend rejected request or unavailable` | 標準設定では **M2T · 通常** を選び直して「解析する」を押します．詳細認識が必要なら[認識モデルを切り替えます](#認識モデルの切り替え)． |
+| `unhealthy` や `Restarting` が続く | 下のコマンドで該当サービスのログを確認します．GPUメモリ不足の場合は `nvidia-smi` で他のプロセスの使用量も確認します． |
 
-| ツール | 引数 | 戻り値 |
+```bash
+docker compose --profile generation logs --tail=80 text-to-vrma
+docker compose --profile recognition logs --tail=80 vrma-to-text
+```
+
+### 認識モデルの切り替え
+
+WebUIの選択欄は，解析に使うモデルを指定します．認識サーバーが起動時に読み込むモデルは，`.env` の `VRMA_MODE` で決まります．
+
+| `VRMA_MODE` | 解析に使えるモデル | APIの `model` |
 |---|---|---|
-| `motion_status` | なし | 両バックエンドの状態とモデル一覧 |
-| `generate_motion` | 英語の `prompt`，任意で `duration`（秒，既定4，最大60），`steps`（1〜10，既定4），`seed` | `motion_id`，`download_url`，`expires_in`，`download_path`，`bytes` |
-| `describe_motion` | `motion_id`，任意で `detailed`（既定false，trueはM2DTが必要） | 動作の説明とモデル情報 |
+| `m2t`（既定） | M2T · 通常 | `mg-motionllm-m2t` |
+| `m2dt` | M2DT · 詳細 | `mg-motionllm-m2dt` |
+| `both` | 通常と詳細の両方 | 上記のいずれか |
 
-例えばツール呼び出しに対応したLLMに「右手を振る動作を4秒生成し，生成した動きを認識して日本語で説明して」と依頼します．クライアントが `generate_motion` の結果の `motion_id` を `describe_motion` に渡します．MCPは完了結果を返します．途中経過の取得には既存のSSEを利用してください．アバターの自動再生は行いません．
+詳細認識だけを使う例です．`.env` の `VRMA_MODE=m2t` を `VRMA_MODE=m2dt` に変更し，現在の構成に合うコマンドを1つ実行します．
 
-### ブラウザでVRMAをダウンロードする
+| 現在の認識環境 | 変更を反映するコマンド |
+|---|---|
+| CPU | `make up-recognition` |
+| GPU | `make up-recognition GPU=1` |
 
-`generate_motion` と `POST /v1/motions/files` は，署名付きの `download_url` を返します．「生成したVRMAのダウンロードリンクも表示して」と依頼するときは，クエリを含むURL全体をそのまま使います．リンクを持つ人は有効期間中，その1ファイルをAPIキーなしで繰り返し取得できます．URLの共有範囲に注意し，リバースプロキシのアクセスログにクエリを残さないようにしてください．
+初めて使うモデルは起動時にダウンロードされます．`make status` で `vrma-to-text` が `healthy` になったら，「M2DT · 詳細」を選んで解析します．`both` は両モデルを同時に読み込むため，より多くのメモリを使います．
 
-Composeの既定は `http://127.0.0.1:28003`（ポートは `MOTION_PORT` に連動）です．別のPCやスマートフォンから開く場合は，**ブラウザからアクセスできる**公開ベースURLを `.env` に設定し，`make up-api` で反映してください．設定だけでは外部に公開されません．例として次の設定では，HTTPSプロキシで `/motion/v1/motions/files/` へのGETをAPIの `/v1/motions/files/` にクエリ付きで転送します．プロキシ側でもBearer認証を必須にするとリンク単独では取得できません．署名はAPI側が検証します．
+## 起動と停止
 
-```dotenv
-MOTION_PUBLIC_BASE_URL=https://example.org/motion
-```
-
-署名の有効期間は600秒（`expires_in`）です．保存件数超過や再起動で先に無効になることがあります．`download_path` は従来どおりBearer認証で取得できます．
-
-### 手持ちのVRMAを登録する
-
-手持ちのVRMAを認識する場合は，先に次のコマンドで登録し，返された `motion_id` を使います．生成・登録したファイルは `GET` で `download_path` を同じAPIのベースURLに続け，Bearer認証で取得できます．
-
-```bash
-KEY=$(sed -n 's/^MOTION_API_KEY=//p' .env)
-curl -fsS -H "Authorization: Bearer $KEY" -F file=@motion_api/ui/wave.vrma \
-  http://127.0.0.1:28003/v1/motions/files
-```
-
-一時IDは発行から10分間有効です．1件最大16 MiB，APIプロセス全体で直近8件まで保持し，超過時は古い順に破棄します．期限切れのデータは次の保存・取得時に解放します．同じキーを利用するクライアント間で共有され，プロセス再起動で失われます．標準の単一ワーカーで運用してください．通常のREST生成・認識はこの一時保存を利用しません．
-
-## システム構成
-
-標準構成でホストに公開するのは **VRM-Motion-APIの28003番ポート** だけです．クライアントは同じ接続先とAPIキーで生成・認識の両方を使えます．
-
-```mermaid
-flowchart TB
-    mcp["MCPクライアント"] -->|/mcp| api
-    client["VRMアプリ・curl"] -->|直接接続| api
-    client -.->|任意| gateway["OpenAI-Compat-Gateway"]
-    gateway -.->|パススルー| api
-    subgraph stack["Docker Compose"]
-        api["VRM-Motion-API · 28003<br/>Bearer認証・リクエスト振り分け"]
-        api -->|生成用ネットワーク| gen["text-to-vrma · 8787<br/>ARDY · GPU"]
-        api -->|認識用ネットワーク| rec["vrma-to-text · 28002<br/>MG-MotionLLM · CPU / GPU"]
-        gen --- weights[("生成モデル<br/>Dockerボリューム")]
-        rec --- files[("認識モデル<br/>ホストの models/")]
-    end
-```
-
-実線は直接接続，破線は既存のゲートウェイを経由する場合の経路です．内部の2サービスはそれぞれ専用ネットワークでAPIと通信します．外部の推論サーバーを利用する場合は，[設定](#設定)で接続先と認証キーを指定します．
-
-## 起動
-
-Linux x86_64，Git，Make，OpenSSL，Docker Compose v2.30以降を想定しています．ローカル生成にはNVIDIA GPUとNVIDIA Container Toolkitが必要です．
-
-```bash
-git clone --recurse-submodules https://github.com/takago/VRM-Motion-API.git
-cd VRM-Motion-API
-make init
-make config
-make up
-make status
-make logs
-```
-
-`make init` はランダムなAPIキーを含む `.env` とモデル保存先を作成します．既存の設定は上書きしません．ログ表示だけを終了するにはCtrl+Cを押します．生成側のモデルはComposeの名前付きボリュームに，認識側は既定で `./models` に残ります．過去のプロジェクトの生成用ボリュームは自動では引き継がれません．同じGPUで既存サーバーを動かしている場合はメモリ使用量に注意してください．
-
-| コマンド | 起動するサービス |
+| コマンド | 操作 |
 |---|---|
 | `make up` | API，生成（GPU），認識（CPU） |
 | `make up GPU=1` | API，生成（GPU），認識（GPU，cu128） |
@@ -120,13 +112,9 @@ make logs
 | `make down` | 全サービスを停止・削除．モデルは保持 |
 | `make update` | Gitをfast-forwardで更新し，固定先のサブモジュールを取得 |
 
-構成を切り替える場合は先に `make down` を実行します．`make update` 後は希望の構成で起動し直します．
+起動するサービスを減らす場合は，先に `make down` を実行します．`make update` 後は希望の構成で起動し直します．
 
-### 初回起動時のモデル準備
-
-**初回は生成・認識用モデルのダウンロードと読み込みに時間がかかります．** 所要時間は回線速度などによって変わります．Motion Studioが開けても，ARDYが準備中は「生成して再生」がバックエンドに接続できず，エラーが出ることがあります．
-
-別のターミナルで `make status` を実行し，`text-to-vrma` が `healthy` になってから生成を試してください．`starting` の間は，`make logs` で進行状況を確認できます．保存先に取得済みのモデルが残っていれば，次回起動時に再利用されます．
+生成側のモデルはComposeの名前付きボリュームに，認識側は既定で `./models` に残ります．過去のプロジェクトの生成用ボリュームは自動では引き継がれません．同じGPUで既存サーバーを動かしている場合はメモリ使用量に注意してください．
 
 ## 設定
 
@@ -137,7 +125,11 @@ make logs
 - 片方を使わない場合はそのURLを明示的に空にしてください．例えば認識だけを使う場合は `TEXT_TO_VRMA_URL=` として `make up-recognition` を実行します．
 - 既存の認識用モデルを再利用する場合は `VRMA_MODEL_DIR` に書き込み可能な既存ディレクトリの絶対パスを設定します．`VRMA_MODE` は `m2t`，`m2dt`，`both` から選択できます．`VRMA_OFFLINE=1` は認識側のモデル取得を禁止します．シェルでexport済みの変数は .env より優先されます．
 
-## 動作確認
+## RESTとストリーミング
+
+OpenAI互換のモデル一覧とBearer認証を採用しています．`/v1/motions/*` は本プロジェクトの独自拡張です．Chat Completionsの代替やLLMへの自動ツール登録は行いません．
+
+以下のcurl例はリポジトリ直下で同じシェルを使い，最初に `BASE` と `KEY` を設定してから実行します．
 
 `GET /livez` はAPIプロセスの生存確認用です．WebUIの画面と同梱素材も認証なしで取得できます．ヘルスチェック，モデル一覧，生成・認識APIにはBearer認証が必要です．以下は初期設定の例です．
 
@@ -198,7 +190,7 @@ curl -fsSN -H "Authorization: Bearer $KEY" -F file=@wave.vrma \
   -F stream=true -F window=4 -F hop=2 "$BASE/v1/motions/descriptions"
 ```
 
-認識だけを試す場合は `backends/vrma-to-text/wave.vrma` を使えます．通常版は `mg-motionllm-m2t`，詳細版は `mg-motionllm-m2dt` です．ファイルの上限は16 MiB，通常60秒，SSEは600秒です．SSEはファイル受信後に解析し，captionイベントのstart，end，text，truncatedを順次返します．異常終了時はerrorイベントを返し，正常終了の[DONE]は送りません．
+認識だけを試す場合は 上の `file=@wave.vrma` を `file=@motion_api/ui/wave.vrma` に変更すると，同梱サンプルを使えます．通常版は `mg-motionllm-m2t`，詳細版は `mg-motionllm-m2dt` です．ファイルの上限は16 MiB，通常60秒，SSEは600秒です．SSEはファイル受信後に解析し，captionイベントのstart，end，text，truncatedを順次返します．異常終了時はerrorイベントを返し，正常終了の[DONE]は送りません．
 
 ### WebSocketで連続認識
 
@@ -227,6 +219,67 @@ flowchart TD
 
 生成側の `chunk` は関節トラックのJSONです．認識側のWebSocketには，単独で再生できるVRMAを送ります．生成結果をファイルとして再認識する場合は，`final.vrma_base64` をデコードして使います．
 
+## MCPサーバー
+
+MCPクライアントから生成・認識を呼び出せます．接続方式は **Streamable HTTP**，URLは `http://127.0.0.1:28003/mcp`，HTTPヘッダーは `Authorization: Bearer <MOTION_API_KEYの値>` です．同じホスト上のクライアントを想定しています．別コンテナから接続する場合は到達可能なホスト名を指定してください．APIキーはクライアントの認証設定にのみ登録してください．Originヘッダー付きのブラウザからの直接接続は拒否します．
+
+既存環境は `make up-api` でAPIを再ビルドし，`make test-mcp` で初期化，ツール一覧，バックエンドの状態を確認できます．このテストは推論を実行しません．生成・認識にはそれぞれのバックエンドを起動してください．
+
+| ツール | 引数 | 戻り値 |
+|---|---|---|
+| `motion_status` | なし | 両バックエンドの状態とモデル一覧 |
+| `generate_motion` | 英語の `prompt`，任意で `duration`（秒，既定4，最大60），`steps`（1〜10，既定4），`seed` | `motion_id`，`download_url`，`expires_in`，`download_path`，`bytes` |
+| `describe_motion` | `motion_id`，任意で `detailed`（既定false，trueはM2DTが必要） | 動作の説明とモデル情報 |
+
+例えばツール呼び出しに対応したLLMに「右手を振る動作を4秒生成し，生成した動きを認識して日本語で説明して」と依頼します．クライアントが `generate_motion` の結果の `motion_id` を `describe_motion` に渡します．MCPは完了結果を返します．途中経過の取得には既存のSSEを利用してください．アバターの自動再生は行いません．
+
+### ブラウザでVRMAをダウンロードする
+
+`generate_motion` と `POST /v1/motions/files` は，署名付きの `download_url` を返します．「生成したVRMAのダウンロードリンクも表示して」と依頼するときは，クエリを含むURL全体をそのまま使います．リンクを持つ人は有効期間中，その1ファイルをAPIキーなしで繰り返し取得できます．URLの共有範囲に注意し，リバースプロキシのアクセスログにクエリを残さないようにしてください．
+
+Composeの既定は `http://127.0.0.1:28003`（ポートは `MOTION_PORT` に連動）です．別のPCやスマートフォンから開く場合は，**ブラウザからアクセスできる**公開ベースURLを `.env` に設定し，`make up-api` で反映してください．設定だけでは外部に公開されません．例として次の設定では，HTTPSプロキシで `/motion/v1/motions/files/` へのGETをAPIの `/v1/motions/files/` にクエリ付きで転送します．プロキシ側でもBearer認証を必須にするとリンク単独では取得できません．署名はAPI側が検証します．
+
+```dotenv
+MOTION_PUBLIC_BASE_URL=https://example.org/motion
+```
+
+署名の有効期間は600秒（`expires_in`）です．保存件数超過や再起動で先に無効になることがあります．`download_path` は従来どおりBearer認証で取得できます．
+
+### 手持ちのVRMAを登録する
+
+手持ちのVRMAを認識する場合は，先に次のコマンドで登録し，返された `motion_id` を使います．生成・登録したファイルは `GET` で `download_path` を同じAPIのベースURLに続け，Bearer認証で取得できます．
+
+```bash
+KEY=$(sed -n 's/^MOTION_API_KEY=//p' .env)
+curl -fsS -H "Authorization: Bearer $KEY" -F file=@motion_api/ui/wave.vrma \
+  http://127.0.0.1:28003/v1/motions/files
+```
+
+一時IDは発行から10分間有効です．1件最大16 MiB，APIプロセス全体で直近8件まで保持し，超過時は古い順に破棄します．期限切れのデータは次の保存・取得時に解放します．同じキーを利用するクライアント間で共有され，プロセス再起動で失われます．標準の単一ワーカーで運用してください．通常のREST生成・認識はこの一時保存を利用しません．
+
+## システム構成
+
+VRMAの生成と動作認識を1つのURLで利用するためのゲートウェイです．[text-to-vrma](https://github.com/takago/text-to-vrma) と [vrma-to-text](https://github.com/takago/vrma-to-text) は独立したプロセスで動きます．API本体はCPUだけで動作し，生成・認識モデルをロードしません．
+
+標準構成でホストに公開するのは **VRM-Motion-APIの28003番ポート** だけです．クライアントは同じ接続先とAPIキーで生成・認識の両方を使えます．
+
+```mermaid
+flowchart TB
+    mcp["MCPクライアント"] -->|/mcp| api
+    client["VRMアプリ・curl"] -->|直接接続| api
+    client -.->|任意| gateway["OpenAI-Compat-Gateway"]
+    gateway -.->|パススルー| api
+    subgraph stack["Docker Compose"]
+        api["VRM-Motion-API · 28003<br/>Bearer認証・リクエスト振り分け"]
+        api -->|生成用ネットワーク| gen["text-to-vrma · 8787<br/>ARDY · GPU"]
+        api -->|認識用ネットワーク| rec["vrma-to-text · 28002<br/>MG-MotionLLM · CPU / GPU"]
+        gen --- weights[("生成モデル<br/>Dockerボリューム")]
+        rec --- files[("認識モデル<br/>ホストの models/")]
+    end
+```
+
+実線は直接接続，破線は既存のゲートウェイを経由する場合の経路です．内部の2サービスはそれぞれ専用ネットワークでAPIと通信します．外部の推論サーバーを利用する場合は，[設定](#設定)で接続先と認証キーを指定します．
+
 ## テストと開発
 
 両バックエンドの準備が整ったら `make test` を実行します．通常とストリームで各1回生成し，生成したVRMAで通常の認識，SSE，WebSocketを確認します．認識文の正確さは検査しません．
@@ -239,3 +292,5 @@ python -m pytest -q
 ```
 
 単体テストはGPUやモデルを必要としません．モデルと各バックエンドの利用条件はそれぞれの配布元で確認してください．
+
+WebUI用のJavaScript，モデル，サンプルはリポジトリに収録しているため，起動時にNode.jsや外部CDNは必要ありません．開発時はNode.js 22以降で `cd web && npm ci && npm run build` を実行すると，描画用スクリプトとMiloを再生成できます．[依存ライブラリのライセンス](motion_api/ui/NOTICE.txt) も同梱しています．
