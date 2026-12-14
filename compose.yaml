@@ -7,6 +7,7 @@ services:
       - "${MOTION_HOST:-127.0.0.1}:${MOTION_PORT:-28003}:28003"
     environment:
       MOTION_API_KEY: "${MOTION_API_KEY:?Run make init}"
+      MOTION_PUBLIC_BASE_URL: "${MOTION_PUBLIC_BASE_URL:-http://127.0.0.1:${MOTION_PORT:-28003}}"
       TEXT_TO_VRMA_URL: "${TEXT_TO_VRMA_URL-http://text-to-vrma:8787}"
       VRMA_TO_TEXT_URL: "${VRMA_TO_TEXT_URL-http://vrma-to-text:28002}"
       TEXT_TO_MOTION_API_TOKEN: "${TEXT_TO_MOTION_API_TOKEN:-}"

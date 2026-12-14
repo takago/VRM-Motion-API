@@ -29,3 +29,7 @@ update:
 	git pull --ff-only
 	git submodule sync --recursive
 	git submodule update --init --recursive
+
+.PHONY: test-mcp
+test-mcp:
+	$(COMPOSE) exec -T motion-api python -m motion_api.mcp_smoke

@@ -27,12 +27,51 @@ OpenAI互換のモデル一覧とBearer認証を採用しています．`/v1/mot
 
 WebUI用のJavaScript，モデル，サンプルはリポジトリに収録しているため，起動時にNode.jsや外部CDNは必要ありません．開発時はNode.js 22以降で `cd web && npm ci && npm run build` を実行すると，描画用スクリプトとMiloを再生成できます．[依存ライブラリのライセンス](motion_api/ui/NOTICE.txt) も同梱しています．
 
+## MCPサーバー
+
+MCPクライアントから生成・認識を呼び出せます．接続方式は **Streamable HTTP**，URLは `http://127.0.0.1:28003/mcp`，HTTPヘッダーは `Authorization: Bearer <MOTION_API_KEYの値>` です．同じホスト上のクライアントを想定しています．別コンテナから接続する場合は到達可能なホスト名を指定してください．APIキーはクライアントの認証設定にのみ登録してください．Originヘッダー付きのブラウザからの直接接続は拒否します．
+
+既存環境は `make up-api` でAPIを再ビルドし，`make test-mcp` で初期化，ツール一覧，バックエンドの状態を確認できます．このテストは推論を実行しません．生成・認識にはそれぞれのバックエンドを起動してください．
+
+| ツール | 引数 | 戻り値 |
+|---|---|---|
+| `motion_status` | なし | 両バックエンドの状態とモデル一覧 |
+| `generate_motion` | 英語の `prompt`，任意で `duration`（秒，既定4，最大60），`steps`（1〜10，既定4），`seed` | `motion_id`，`download_url`，`expires_in`，`download_path`，`bytes` |
+| `describe_motion` | `motion_id`，任意で `detailed`（既定false，trueはM2DTが必要） | 動作の説明とモデル情報 |
+
+例えばツール呼び出しに対応したLLMに「右手を振る動作を4秒生成し，生成した動きを認識して日本語で説明して」と依頼します．クライアントが `generate_motion` の結果の `motion_id` を `describe_motion` に渡します．MCPは完了結果を返します．途中経過の取得には既存のSSEを利用してください．アバターの自動再生は行いません．
+
+### ブラウザでVRMAをダウンロードする
+
+`generate_motion` と `POST /v1/motions/files` は，署名付きの `download_url` を返します．「生成したVRMAのダウンロードリンクも表示して」と依頼するときは，クエリを含むURL全体をそのまま使います．リンクを持つ人は有効期間中，その1ファイルをAPIキーなしで繰り返し取得できます．URLの共有範囲に注意し，リバースプロキシのアクセスログにクエリを残さないようにしてください．
+
+Composeの既定は `http://127.0.0.1:28003`（ポートは `MOTION_PORT` に連動）です．別のPCやスマートフォンから開く場合は，**ブラウザからアクセスできる**公開ベースURLを `.env` に設定し，`make up-api` で反映してください．設定だけでは外部に公開されません．例として次の設定では，HTTPSプロキシで `/motion/v1/motions/files/` へのGETをAPIの `/v1/motions/files/` にクエリ付きで転送します．プロキシ側でもBearer認証を必須にするとリンク単独では取得できません．署名はAPI側が検証します．
+
+```dotenv
+MOTION_PUBLIC_BASE_URL=https://example.org/motion
+```
+
+署名の有効期間は600秒（`expires_in`）です．保存件数超過や再起動で先に無効になることがあります．`download_path` は従来どおりBearer認証で取得できます．
+
+### 手持ちのVRMAを登録する
+
+手持ちのVRMAを認識する場合は，先に次のコマンドで登録し，返された `motion_id` を使います．生成・登録したファイルは `GET` で `download_path` を同じAPIのベースURLに続け，Bearer認証で取得できます．
+
+```bash
+KEY=$(sed -n 's/^MOTION_API_KEY=//p' .env)
+curl -fsS -H "Authorization: Bearer $KEY" -F file=@motion_api/ui/wave.vrma \
+  http://127.0.0.1:28003/v1/motions/files
+```
+
+一時IDは発行から10分間有効です．1件最大16 MiB，APIプロセス全体で直近8件まで保持し，超過時は古い順に破棄します．期限切れのデータは次の保存・取得時に解放します．同じキーを利用するクライアント間で共有され，プロセス再起動で失われます．標準の単一ワーカーで運用してください．通常のREST生成・認識はこの一時保存を利用しません．
+
 ## システム構成
 
 標準構成でホストに公開するのは **VRM-Motion-APIの28003番ポート** だけです．クライアントは同じ接続先とAPIキーで生成・認識の両方を使えます．
 
 ```mermaid
 flowchart TB
+    mcp["MCPクライアント"] -->|/mcp| api
     client["VRMアプリ・curl"] -->|直接接続| api
     client -.->|任意| gateway["OpenAI-Compat-Gateway"]
     gateway -.->|パススルー| api

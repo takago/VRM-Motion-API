@@ -17,6 +17,7 @@ AUTH = {"Authorization": "Bearer local"}
 @pytest.fixture
 def api(monkeypatch):
     monkeypatch.setenv("MOTION_API_KEY", "local")
+    monkeypatch.delenv("MOTION_PUBLIC_BASE_URL", raising=False)
     monkeypatch.setenv("TEXT_TO_VRMA_URL", "http://gen")
     monkeypatch.setenv("VRMA_TO_TEXT_URL", "http://rec")
     monkeypatch.setenv("TEXT_TO_MOTION_API_TOKEN", "g")
@@ -135,3 +136,135 @@ def test_faults(api):
 
 def test_upload_limit(api):
     assert api.post(R, headers={"Content-Length": str(20 * 1024**2)}).status_code == 413
+
+
+def rpc(api, method, **params):
+    r = api.post(
+        "/mcp",
+        headers={"Accept": "application/json, text/event-stream"},
+        json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
+    )
+    assert r.status_code == 200, r.text
+    return r.json()["result"]
+
+
+def test_mcp(api):
+    assert api.post("/mcp", headers={"Authorization": ""}).status_code == 401
+    assert (
+        api.post("/mcp", headers={"Origin": "https://example.org"}).status_code == 403
+    )
+    init = rpc(
+        api,
+        "initialize",
+        protocolVersion="2025-06-18",
+        capabilities={},
+        clientInfo={"name": "test", "version": "1"},
+    )
+    assert "tools" in init["capabilities"]
+    assert {t["name"] for t in rpc(api, "tools/list")["tools"]} == {
+        "motion_status",
+        "generate_motion",
+        "describe_motion",
+    }
+
+    def handle(r):
+        if r.url.path == "/health":
+            return httpx.Response(
+                200,
+                json={"status": "ok", "engines": ["ardy"]}
+                if r.url.host == "gen"
+                else {"status": "ok", "models": ["m2t"]},
+            )
+        if r.url.host == "gen":
+            data = json.loads(r.content)
+            assert (
+                data["prompt"] == "wave" and data["steps"] == 5 and data["seed"] == 123
+            )
+            return httpx.Response(200, content=b"glTFtest")
+        assert b"glTFtest" in r.content
+        return httpx.Response(200, json={"mode": "m2t", "text": "wave"})
+
+    mock(handle)
+
+    def call(name, **args):
+        return rpc(api, "tools/call", name=name, arguments=args)
+
+    assert call("motion_status")["structuredContent"]["status"] == "ok"
+    assert call("generate_motion", prompt="wave", steps=11)["isError"]
+    result = call("generate_motion", prompt="wave", steps=5, seed=123)
+    assert not result["isError"], result
+    info = result["structuredContent"]
+    assert (
+        api.get(info["download_url"], headers={"Authorization": ""}).content
+        == b"glTFtest"
+    )
+    assert api.get(info["download_path"]).content == b"glTFtest"
+    assert (
+        api.get(info["download_path"], headers={"Authorization": ""}).status_code == 401
+    )
+    assert (
+        call("describe_motion", motion_id=info["motion_id"])["structuredContent"][
+            "text"
+        ]
+        == "wave"
+    )
+    assert call("describe_motion", motion_id="missing")["isError"]
+
+
+def test_motion_files(api, monkeypatch):
+    from motion_api import mcp_api
+
+    path = "/v1/motions/files"
+    assert api.post(path, files={"file": ("bad.vrma", b"bad")}).status_code == 415
+    assert api.post(path, files=F, headers={"Authorization": ""}).status_code == 401
+    urls = [api.post(path, files=F).json()["download_path"] for _ in range(9)]
+    assert api.get(urls[0]).status_code == 404
+    assert api.get(urls[-1]).content == b"glTF"
+    monkeypatch.setattr(
+        mcp_api, "time", type("Clock", (), {"monotonic": lambda: float("inf")})
+    )
+    assert api.get(urls[-1]).status_code == 404
+
+
+def test_signed_download(api, monkeypatch):
+    from motion_api import mcp_api
+    from unittest.mock import Mock
+
+    anon = {"Authorization": ""}
+    clock = Mock()
+    clock.time.return_value = 1800000000
+    clock.monotonic.return_value = 100
+    monkeypatch.setattr(mcp_api, "time", clock)
+    path = "/v1/motions/files"
+    obj = api.post(path, files=F, headers={"Host": "evil.invalid"}).json()
+    url = obj["download_url"]
+    assert url.startswith(
+        "http://127.0.0.1:28003" + obj["download_path"] + "?expires=1800000600&sig="
+    )
+    assert obj["expires_in"] == 600
+    response = api.get(url, headers=anon)
+    assert response.content == b"glTF"
+    assert "attachment" in response.headers["content-disposition"]
+    other = api.post(path, files=F).json()
+    for bad in (
+        url[:-1] + "x",
+        url.replace("1800000600", "1800000601"),
+        url.replace(obj["motion_id"], other["motion_id"]),
+        url + "&sig=bad",
+        "/health?" + url.split("?")[1],
+    ):
+        assert api.get(bad, headers=anon).status_code == 401
+    assert api.post(url, headers=anon).status_code == 401
+    clock.time.return_value += 600
+    assert api.get(url, headers=anon).status_code == 401
+    assert api.get(obj["download_path"]).status_code == 200
+
+
+def test_public_base(monkeypatch):
+    monkeypatch.setenv("MOTION_API_KEY", "local")
+    monkeypatch.setenv("MOTION_PUBLIC_BASE_URL", "https://example.org/motion/")
+    with TestClient(app, headers=AUTH) as client:
+        info = client.post("/v1/motions/files", files=F).json()
+        assert info["download_url"].startswith(
+            "https://example.org/motion/v1/motions/files/"
+        )

@@ -27,6 +27,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
 from . import __version__
+from .mcp_api import MotionStore, build_server
 
 LIMIT = 16 * 1024**2
 MODELS = {"mg-motionllm-m2t": "m2t", "mg-motionllm-m2dt": "m2dt"}
@@ -80,8 +81,11 @@ class Access:
             return await self.app(scope, receive, secure)
         if scope["path"] != "/livez":
             expected = scope["app"].state.auth
-            if not hmac.compare_digest(
+            bearer = hmac.compare_digest(
                 headers.get("authorization", "").encode(), expected
+            )
+            if not bearer and (
+                ws or not scope["app"].state.store.authorized_download(scope)
             ):
                 if ws:
                     return await send({"type": "websocket.close", "code": 1008})
@@ -95,7 +99,7 @@ class Access:
         length = headers.get("content-length", "0")
         maximum = (
             LIMIT + 65536
-            if scope["path"] == "/v1/motions/descriptions"
+            if scope["path"] in ("/v1/motions/descriptions", "/v1/motions/files")
             else 2 * 1024**2
         )
         if not length.isdecimal() or len(length) > 12 or int(length) > maximum:
@@ -110,6 +114,14 @@ class Access:
                 raise HTTPException(413, "Request too large")
             return msg
 
+        if scope["path"] in ("/mcp", "/mcp/"):
+            if "origin" in headers:
+                return await error(403, "Browser origin not allowed")(
+                    scope, receive, send
+                )
+            return await scope["app"].state.mcp(
+                {**scope, "path": "/mcp"}, receive, send
+            )
         await self.app(scope, bounded, send)
 
 
@@ -213,7 +225,13 @@ async def lifespan(app):
                 client,
             ),
         }
-        yield
+        app.state.store = MotionStore(
+            LIMIT, os.getenv("MOTION_PUBLIC_BASE_URL") or "http://127.0.0.1:28003"
+        )
+        server = build_server(app.state.store, health, generate, recognize, Generate)
+        app.state.mcp = server.streamable_http_app()
+        async with server.session_manager.run():
+            yield
 
 
 app = FastAPI(
@@ -371,11 +389,39 @@ async def describe(
 ):
     if model not in MODELS:
         raise HTTPException(404, "Unknown model")
+    data = await read_vrma(file)
+    return await recognize(data, model, stream, window, hop)
+
+
+async def read_vrma(file):
     if not (file.filename or "").lower().endswith(".vrma"):
         raise HTTPException(415, "Expected a VRMA file")
     data = await file.read(LIMIT + 1)
     if len(data) > LIMIT:
         raise HTTPException(413, "File too large")
+    return data
+
+
+@app.post("/v1/motions/files")
+async def upload_motion(file: UploadFile):
+    return app.state.store.save(await read_vrma(file))
+
+
+@app.get("/v1/motions/files/{motion_id}")
+async def download_motion(motion_id: str):
+    return Response(
+        app.state.store.get(motion_id),
+        media_type="model/gltf-binary",
+        headers={
+            "Cache-Control": "no-store",
+            "Referrer-Policy": "no-referrer",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": 'attachment; filename="motion.vrma"',
+        },
+    )
+
+
+async def recognize(data, model, stream, window, hop):
     fields = {"detailed": str(MODELS[model] == "m2dt").lower()}
     if stream:
         fields.update(window=str(window), hop=str(hop))
