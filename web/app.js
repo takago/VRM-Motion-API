@@ -776,3 +776,58 @@ local(async () => {
   await avatar(await (await fetch("/ui/milo.vrm")).blob());
   await motion(await (await fetch("/ui/wave.vrma")).blob(), false);
 });
+
+// This bridge is installed in the main app scope, reusing its single VRM renderer.
+// Keep this source and the bridge in the checked-in bundle in sync.
+let captureRest = null;
+let captureOwnsPlayer = false;
+window.motionCaptureStudio = {
+  authenticated: () => !!key,
+  available: () => !!vrm && !loading && !busy,
+  connect: () => $("connect").click(),
+  api: (path, opts) => api(path, opts),
+  cameraAuth: socket => socket.send(JSON.stringify({api_key:key})),
+  begin() {
+    if (!vrm || loading || busy) return false;
+    captureOwnsPlayer = true;
+    busy = true;
+    play(false);
+    mixer?.stopAllAction();
+    clip = action = animation = outgoing = null;
+    // Reset normalized pose before taking the rest hip translation.
+    vrm.humanoid.resetNormalizedPose();
+    captureRest = vrm.humanoid.getNormalizedBoneNode('hips')?.position.clone();
+    if (blob) URL.revokeObjectURL($("save").href);
+    blob = null;
+    $("save").removeAttribute('href');
+    $("clipName").textContent = 'Live capture';
+    $("seek").value = 0;
+    $("time").textContent = 'LIVE';
+    lock();
+    $("stop").hidden = true;
+    for (const id of ['loop','play','seek','rewind','speed']) $(id).disabled = true;
+    return true;
+  },
+  pose(data) {
+    if (!captureOwnsPlayer || !vrm || !data.rotations) return;
+    for (const [name, q] of Object.entries(data.rotations)) {
+      const bone = vrm.humanoid.getNormalizedBoneNode(name);
+      if (bone && Array.isArray(q) && q.length === 4 && q.every(Number.isFinite)) bone.quaternion.fromArray(q).normalize();
+    }
+    const hips = vrm.humanoid.getNormalizedBoneNode('hips');
+    if (hips && captureRest && Array.isArray(data.root) && data.root.length === 3 && data.root.every(Number.isFinite)) {
+      hips.position.copy(captureRest);
+      hips.position.x += data.root[0] * captureRest.y / .95;
+      hips.position.y += (data.root[1] - .95) * captureRest.y / .95;
+      hips.position.z += data.root[2] * captureRest.y / .95;
+    }
+  },
+  end() {
+    if (!captureOwnsPlayer) return;
+    captureOwnsPlayer = false;
+    busy = false;
+    $("speed").disabled = false;
+    lock();
+  },
+  load: file => local(() => motion(file, true)),
+};

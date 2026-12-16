@@ -166,6 +166,11 @@ def test_mcp(api, monkeypatch):
         "generate_motion",
         "generate_motion_from_voice",
         "describe_motion",
+        "capture_sources",
+        "start_capture",
+        "capture_status",
+        "stop_capture",
+        "download_capture",
     }
 
     def handle(r):

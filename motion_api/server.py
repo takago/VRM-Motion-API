@@ -28,6 +28,7 @@ from websockets.exceptions import WebSocketException
 
 from . import __version__
 from .mcp_api import MotionStore, build_server
+from .capture import CaptureBackend, CAMERA_PATH, camera_origin_ok, create_capture_router
 
 LIMIT = 16 * 1024**2
 MODELS = {"mg-motionllm-m2t": "m2t", "mg-motionllm-m2dt": "m2dt"}
@@ -70,7 +71,7 @@ class Access:
                         [
                             (
                                 b"content-security-policy",
-                                b"default-src 'self'; img-src 'self' blob: data:; connect-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+                                b"default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
                             ),
                             (b"x-content-type-options", b"nosniff"),
                             (b"cache-control", b"no-cache"),
@@ -79,6 +80,11 @@ class Access:
                 await send(message)
 
             return await self.app(scope, receive, secure)
+        # Browser camera WebSocket authenticates its first message; other WS routes remain header-only.
+        if ws and CAMERA_PATH.fullmatch(scope["path"]):
+            if not camera_origin_ok(headers):
+                return await send({"type": "websocket.close", "code": 1008})
+            return await self.app(scope, receive, send)
         if scope["path"] != "/livez":
             expected = scope["app"].state.auth
             bearer = hmac.compare_digest(
@@ -228,7 +234,12 @@ async def lifespan(app):
         app.state.store = MotionStore(
             LIMIT, os.getenv("MOTION_PUBLIC_BASE_URL") or "http://127.0.0.1:28003"
         )
-        server = build_server(app.state.store, health, generate, recognize, Generate)
+        app.state.capture = CaptureBackend(Backend(
+            "VIDEO_TO_VRMA_URL", "", "CAPTURE_API_KEY", client
+        ))
+        # Separate optional backend so existing generation/recognition contracts stay intact.
+        server = build_server(app.state.store, health, generate, recognize, Generate,
+                              capture=lambda: app.state.capture)
         app.state.mcp = server.streamable_http_app()
         async with server.session_manager.run():
             yield
@@ -264,7 +275,8 @@ async def live():
 async def health():
     backends = app.state.backends
     results = await asyncio.gather(*(b.probe() for b in backends.values()))
-    states = [r["status"] for r in results]
+    capture = await app.state.capture.probe()
+    states = [r["status"] for r in results] + [capture["status"]]
     status = (
         "unavailable"
         if "ok" not in states
@@ -275,7 +287,7 @@ async def health():
     return {
         "status": status,
         "version": __version__,
-        "backends": dict(zip(backends, results)),
+        "backends": {**dict(zip(backends, results)), "capture": capture},
     }
 
 
@@ -382,6 +394,7 @@ async def generate(body: Generate):
 from .voice import create_voice_router
 
 app.include_router(create_voice_router(generate, Generate))
+app.include_router(create_capture_router())
 
 @app.post("/v1/motions/descriptions")
 async def describe(

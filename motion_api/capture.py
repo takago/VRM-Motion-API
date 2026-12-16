@@ -1,0 +1,228 @@
+"""Gateway for the optional video-to-vrma v0.1.3 service."""
+import asyncio
+import hmac
+import json
+import re
+from urllib.parse import urlsplit
+
+import httpx
+from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import Response, StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from websockets.asyncio.client import connect
+from websockets.exceptions import WebSocketException
+
+PREFIX = '/v1/motions/captures'
+CAMERA_PATH = re.compile(PREFIX + r'/[0-9a-f]{32}/camera')
+MAX_JPEG = 2 * 1024**2
+
+
+class CaptureStart(BaseModel):
+    model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
+    source: str = Field('browser-camera', min_length=1, max_length=128)
+    fps: int = Field(30, ge=5, le=60, strict=True)
+    chunk_duration: float = Field(.5, ge=.1, le=5)
+    root_motion: StrictBool = False
+    record: StrictBool = True
+    max_duration: float = Field(300, ge=0, le=600)
+    preview: StrictBool = True
+
+
+def capture_id(value):
+    if not re.fullmatch(r'[0-9a-f]{32}', value):
+        raise HTTPException(404, 'Unknown capture')
+    return value
+
+
+def camera_origin_ok(headers):
+    origin = headers.get('origin')
+    if origin is None:
+        return True  # non-browser clients still authenticate the first message
+    try:
+        u = urlsplit(origin)
+        return (u.scheme in ('http', 'https') and not u.path and not u.query
+                and not u.fragment and u.username is None
+                and u.netloc.lower() == headers.get('host', '').lower())
+    except ValueError:
+        return False
+
+
+class CaptureBackend:
+    def __init__(self, backend):
+        self.backend = backend
+
+    async def probe(self):
+        if not self.backend.url:
+            return {'status': 'disabled', 'models': []}
+        try:
+            info = await self.json('GET', '/health', timeout=3)
+            return {'status': 'ok' if info.get('ready') else 'unavailable',
+                    'models': ['instanthmr-' + info['model']] if info.get('ready') else []}
+        except (HTTPException, KeyError, TypeError, AttributeError):
+            return {'status': 'unavailable', 'models': []}
+
+    async def request(self, method, suffix='', payload=None, timeout=None):
+        b = self.backend
+        if not b.url:
+            raise HTTPException(503, 'Capture backend disabled')
+        options = {'headers': b.headers}
+        if payload is not None:
+            options['json'] = payload
+        if timeout is not None:
+            options['timeout'] = timeout
+        # A live capture may wait indefinitely for the next frame; keepalives
+        # and downstream disconnects govern the streaming lifetime.
+        if suffix.endswith('/stream'):
+            options['timeout'] = httpx.Timeout(None, connect=5)
+        try:
+            req = b.client.build_request(method, b.url + PREFIX + suffix, **options)
+            r = await b.client.send(req, stream=True)
+        except httpx.TimeoutException as e:
+            raise HTTPException(504, 'Capture backend timeout') from e
+        except httpx.HTTPError as e:
+            raise HTTPException(503, 'Capture backend unavailable') from e
+        if not r.is_success:
+            try:
+                await r.aread()
+                detail = r.json().get('detail')
+            except (ValueError, httpx.HTTPError, AttributeError):
+                detail = None
+            finally:
+                await r.aclose()
+            code = r.status_code if r.status_code in (400,404,409,413,415,422,429,503,504) else 502
+            raise HTTPException(code, detail if isinstance(detail,str) else 'Capture backend rejected request')
+        return r
+
+    async def json(self, method, suffix='', payload=None, timeout=None):
+        r = await self.request(method, suffix, payload, timeout)
+        try:
+            await r.aread()
+            data = r.json()
+            if data is not None and not isinstance(data, dict):
+                raise ValueError('Expected object')
+            return data
+        except (ValueError,httpx.HTTPError) as e:
+            raise HTTPException(502, 'Invalid capture backend response') from e
+        finally:
+            await r.aclose()
+
+    async def file(self, id, limit):
+        r = await self.request('GET', '/' + capture_id(id) + '/file')
+        try:
+            data = bytearray()
+            async for piece in r.aiter_bytes():
+                data.extend(piece)
+                if len(data) > limit:
+                    raise HTTPException(413, 'VRMA exceeds storage limit')
+            return bytes(data)
+        finally:
+            await r.aclose()
+
+
+def create_capture_router():
+    router = APIRouter(prefix=PREFIX)
+
+    def backend(request):
+        return request.app.state.capture
+
+    @router.get('/health')
+    async def health(request: Request):
+        return await backend(request).json('GET', '/health', timeout=5)
+
+    @router.get('/current')
+    async def current(request: Request):
+        return await backend(request).json('GET', '/current')
+
+    @router.post('', status_code=202)
+    async def start(body: CaptureStart, request: Request):
+        if body.record and body.max_duration == 0:
+            raise HTTPException(400, 'Unlimited capture requires record=false')
+        return await backend(request).json('POST', payload=body.model_dump())
+
+    @router.get('/{id}')
+    async def status(id: str, request: Request):
+        return await backend(request).json('GET', '/' + capture_id(id))
+
+    @router.post('/{id}/stop')
+    async def stop(id: str, request: Request):
+        return await backend(request).json('POST', '/' + capture_id(id) + '/stop')
+
+    @router.get('/{id}/pose')
+    async def pose(id: str, request: Request):
+        return await backend(request).json('GET', '/' + capture_id(id) + '/pose')
+
+    async def relay(request, id, kind, media):
+        r = await backend(request).request('GET', '/' + capture_id(id) + '/' + kind)
+        async def body():
+            try:
+                async for piece in r.aiter_bytes():
+                    yield piece
+            finally:
+                await r.aclose()
+        headers = {'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'}
+        if kind == 'file':
+            headers['Content-Disposition'] = 'attachment; filename="capture.vrma"'
+        return StreamingResponse(body(), media_type=media, headers=headers)
+
+    @router.get('/{id}/preview')
+    async def preview(id: str, request: Request):
+        return await relay(request,id,'preview','image/jpeg')
+
+    @router.get('/{id}/file')
+    async def file(id: str, request: Request):
+        return await relay(request,id,'file','model/gltf-binary')
+
+    @router.get('/{id}/stream')
+    async def stream(id: str, request: Request):
+        return await relay(request,id,'stream','text/event-stream')
+
+    @router.websocket('/{id}/camera')
+    async def camera(ws: WebSocket, id: str):
+        if not camera_origin_ok(ws.headers):
+            await ws.close(1008)
+            return
+        await ws.accept()
+        try:
+            try:
+                hello = await asyncio.wait_for(ws.receive_json(), 5)
+            except (ValueError, TypeError, KeyError, TimeoutError):
+                await ws.close(1008, 'Authentication required'); return
+            token = hello.get('api_key') if isinstance(hello,dict) else None
+            if not isinstance(token,str) or not hmac.compare_digest(
+                ('Bearer ' + token).encode(), ws.app.state.auth):
+                await ws.close(1008,'Invalid API key'); return
+            b = ws.app.state.capture.backend
+            if not b.url or not b.headers.get('Authorization'):
+                await ws.close(1011,'Capture backend disabled or not configured'); return
+            url = 'ws' + b.url[4:] + PREFIX + '/' + capture_id(id) + '/camera'
+            async with connect(url, proxy=None, open_timeout=5, close_timeout=2,
+                               max_size=MAX_JPEG, max_queue=2) as remote:
+                await remote.send(json.dumps({'api_key': b.headers['Authorization'][7:]}))
+                async def upload():
+                    while True:
+                        msg = await ws.receive()
+                        if msg['type'] == 'websocket.disconnect': return
+                        data = msg.get('bytes')
+                        if data is None or len(data) > MAX_JPEG:
+                            await ws.close(1009,'Expected JPEG up to 2 MiB'); return
+                        await remote.send(data)
+                async def download():
+                    async for message in remote:
+                        if not isinstance(message,str):
+                            raise ValueError('Invalid camera response')
+                        await ws.send_text(message)
+                    await ws.close(1000)
+                tasks = [asyncio.create_task(upload()),asyncio.create_task(download())]
+                try:
+                    done,_ = await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
+                    for task in done: task.result()
+                finally:
+                    for task in tasks: task.cancel()
+                    await asyncio.gather(*tasks,return_exceptions=True)
+        except WebSocketDisconnect:
+            return
+        except (ValueError,TypeError,KeyError,TimeoutError,OSError,WebSocketException,HTTPException,RuntimeError):
+            try: await ws.close(1011,'Camera connection failed')
+            except (RuntimeError,WebSocketDisconnect): pass
+
+    return router

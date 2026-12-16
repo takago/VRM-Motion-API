@@ -6,6 +6,7 @@
     <title>Motion Studio · VRM-Motion-API</title>
     <link rel="stylesheet" href="/ui/style.css" />
     <script defer src="/ui/app.js"></script>
+    <script defer src="/ui/capture.js"></script>
   </head>
   <body>
     <header>
@@ -100,6 +101,11 @@
           </div>
         </section>
         <aside>
+          <div class="modes studio-tabs" role="group" aria-label="Studio mode">
+            <button id="studioMotion" aria-pressed="true">生成・認識</button>
+            <button id="studioCapture" aria-pressed="false">Capture</button>
+          </div>
+          <div id="studioMotionPanel">
           <section>
             <h2><b data-icon="spark"></b>モーション生成<small>ARDY</small></h2>
             <div class="modes" role="group" aria-label="生成モード">
@@ -162,6 +168,35 @@ Wave your right hand and then lower it.</textarea>
               再生する動作を英文で説明します．
             </div>
           </section>
+          </div>
+          <section id="studioCapturePanel" hidden>
+            <h2>モーションキャプチャ<small>InstantHMR</small></h2>
+            <div id="capturePreview" class="capture-preview">
+              <video id="captureVideo" autoplay muted playsinline hidden></video>
+              <img id="captureImage" alt="受信映像" hidden />
+              <span id="captureWaiting">映像受信待ち</span>
+            </div>
+            <label for="captureSource">映像ソース</label>
+            <select id="captureSource"><option value="browser-camera">Camera</option></select>
+            <div id="captureCameraPanel">
+              <label for="captureCamera">カメラデバイス</label>
+              <div class="options"><select id="captureCamera"><option value="">既定のカメラ</option></select><button id="captureDevices">更新</button></div>
+              <p>CameraはHTTPSまたはlocalhostで利用できます．</p>
+            </div>
+            <p id="captureSourceHint" hidden>登録された映像ストリームの送信を待ちます．</p>
+            <div class="options">
+              <label>FPS<input id="captureFPS" type="number" min="5" max="60" value="30" /></label>
+              <label>チャンク秒<input id="captureChunk" type="number" min="0.1" max="5" step="0.1" value="0.5" /></label>
+            </div>
+            <div class="options">
+              <label>最大秒<input id="captureDuration" type="number" min="0" max="600" value="300" /></label>
+              <div><label><input id="captureRecord" type="checkbox" checked />録画</label><label><input id="captureRoot" type="checkbox" />空間移動</label></div>
+            </div>
+            <p id="captureStatus" role="status">APIに接続してください．</p>
+            <div class="options"><button id="captureStart" class="primary">開始・再接続</button><button id="captureStop" disabled>停止</button></div>
+            <div class="options"><button id="captureRefresh">状態を更新</button><button id="captureLoad" disabled>録画VRMAを読み込む</button></div>
+            <p>読み込んだVRMAは共通プレイヤーで再生・保存・認識できます．</p>
+          </section>
         </aside>
       </div>
       <div class="footer">
@@ -178,6 +213,7 @@ Wave your right hand and then lower it.</textarea>
         <nav aria-label="関連プロジェクト">
           <div>生成 <a href="https://github.com/takago/text-to-vrma" target="_blank" rel="noopener noreferrer">text-to-vrma</a> <a href="https://github.com/nv-tlabs/ardy" target="_blank" rel="noopener noreferrer">ARDY</a></div>
           <div>認識 <a href="https://github.com/takago/vrma-to-text" target="_blank" rel="noopener noreferrer">vrma-to-text</a> <a href="https://github.com/BizhuWu/MG-MotionLLM" target="_blank" rel="noopener noreferrer">MG-MotionLLM</a></div>
+          <div>キャプチャ <a href="https://github.com/takago/video-to-vrma" target="_blank" rel="noopener noreferrer">video-to-vrma</a> <a href="https://github.com/Naturalpad-studio/InstantHMR" target="_blank" rel="noopener noreferrer">InstantHMR</a></div>
         </nav>
       </footer>
     </main>

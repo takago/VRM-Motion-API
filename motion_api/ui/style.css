@@ -540,3 +540,12 @@ dialog p {
 @media(max-width:400px){
   #pads button {flex-direction:column;padding:4px;min-height:47px;}
 }
+
+/* Capture uses the existing main VRM player. */
+.studio-tabs { margin: 0 0 10px; }
+#studioMotionPanel > section + section { margin-top: 12px; }
+#studioCapturePanel select { width: 100%; }
+#studioCapturePanel p { margin: 7px 0; overflow-wrap: anywhere; }
+.capture-preview { position: relative; aspect-ratio: 16 / 9; background: #202630; color: white; border-radius: 10px; overflow: hidden; display: grid; place-items: center; margin-bottom: 12px; }
+.capture-preview video, .capture-preview img { width: 100%; height: 100%; object-fit: contain; position: absolute; inset: 0; }
+#captureStatus { white-space: pre-wrap; }

@@ -88,7 +88,7 @@ class MotionStore:
         return self.entries[key][1]
 
 
-def build_server(store, health, generate, recognize, request_type):
+def build_server(store, health, generate, recognize, request_type, capture=None):
     # The gateway authenticates every request and rejects browser Origins.
     server = FastMCP(
         "VRM-Motion-API",
@@ -101,7 +101,7 @@ def build_server(store, health, generate, recognize, request_type):
 
     @server.tool()
     async def motion_status() -> dict[str, object]:
-        """Check generation and recognition backends and available motion models."""
+        """Check generation, recognition and capture backends and available motion models."""
         return await health()
 
     @server.tool()
@@ -143,5 +143,39 @@ def build_server(store, health, generate, recognize, request_type):
         model = "mg-motionllm-m2dt" if detailed else "mg-motionllm-m2t"
         response = await recognize(store.get(motion_id), model, False, 4, 2)
         return json.loads(response.body)
+
+    if capture is not None:
+        from .capture import CaptureStart, capture_id
+
+        @server.tool()
+        async def capture_sources() -> dict[str, object]:
+            """List configured video sources and capture readiness. Browser camera requires a separate WebUI connection."""
+            return await capture().json('GET', '/health', timeout=5)
+
+        @server.tool()
+        async def start_capture(source: str, duration: Annotated[float, Field(gt=0, le=600)] = 30,
+                                fps: Annotated[int, Field(ge=5, le=60)] = 30,
+                                root_motion: bool = False) -> dict[str, object]:
+            """Start recording a configured network video source, not an arbitrary URL or browser camera. Returns capture id; send video separately."""
+            if source == 'browser-camera':
+                raise HTTPException(400, 'Use Motion Studio for browser camera')
+            body = CaptureStart(source=source, fps=fps, max_duration=duration,
+                                root_motion=root_motion, preview=False)
+            return await capture().json('POST', payload=body.model_dump())
+
+        @server.tool()
+        async def capture_status(capture_id_value: str) -> dict[str, object]:
+            """Read capture state and FPS using its capture id."""
+            return await capture().json('GET', '/' + capture_id(capture_id_value))
+
+        @server.tool()
+        async def stop_capture(capture_id_value: str) -> dict[str, object]:
+            """Request stop; poll capture_status until recording is finished."""
+            return await capture().json('POST', '/' + capture_id(capture_id_value) + '/stop')
+
+        @server.tool()
+        async def download_capture(capture_id_value: str) -> dict[str, object]:
+            """Return a temporary signed VRMA download URL and motion_id for a finished recording (max 16 MiB). Give the full URL unchanged."""
+            return store.save(await capture().file(capture_id_value, store.limit))
 
     return server

@@ -1,5 +1,7 @@
 COMPOSE = docker compose -f compose.yaml $(if $(filter 1,$(GPU)),-f compose.gpu.yaml)
 ALL = $(COMPOSE) --profile generation --profile recognition
+CAPTURE = $(COMPOSE) --profile capture
+EVERY = $(ALL) --profile capture
 .PHONY: init modules voice-module register-voice up up-api up-generation up-recognition down logs status test update config
 init:
 	sh docker-init.sh
@@ -22,15 +24,25 @@ up-generation: voice-module
 up-recognition: voice-module
 	git submodule update --init backends/vrma-to-text
 	$(COMPOSE) --profile recognition up -d --build
+capture-module:
+	@git ls-files --stage -- backends/video-to-vrma | grep -q '^160000 ' || { echo "Missing video-to-vrma gitlink; register the v0.1.3 submodule first." >&2; exit 1; }
+	git submodule update --init --recursive -- backends/video-to-vrma
+	@test -f backends/video-to-vrma/Dockerfile
+capture-config:
+	@$(CAPTURE) config --format json | python3 -c 'import json,sys; e=json.load(sys.stdin)["services"]["motion-api"]["environment"]; sys.exit(0 if e.get("VIDEO_TO_VRMA_URL") else "Set VIDEO_TO_VRMA_URL=http://video-to-vrma:28004 in .env")'
+up-capture: voice-module capture-module capture-config
+	$(CAPTURE) up -d --build motion-api video-to-vrma
+up-all: modules capture-module capture-config
+	$(EVERY) up -d --build
 down:
-	$(ALL) down
+	$(EVERY) down
 logs:
-	$(ALL) logs -f
+	$(EVERY) logs -f
 status:
-	$(ALL) ps
+	$(EVERY) ps
 config:
-	$(ALL) config -q
-	$(ALL) config --format json | python3 motion_api/voice_env.py
+	$(EVERY) config -q
+	$(EVERY) config --format json | python3 motion_api/voice_env.py
 test:
 	$(COMPOSE) exec -T motion-api python -m motion_api.smoke
 update:
@@ -41,3 +53,5 @@ update:
 .PHONY: test-mcp
 test-mcp:
 	$(COMPOSE) exec -T motion-api python -m motion_api.mcp_smoke
+
+.PHONY: capture-module capture-config up-capture up-all
