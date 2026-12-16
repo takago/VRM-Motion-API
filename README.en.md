@@ -13,6 +13,14 @@ Generate VRM animations from text or spoken commands, capture human motion from 
 | Video → VRMA | [video-to-vrma](https://github.com/takago/video-to-vrma) |
 | VRMA → text | [vrma-to-text](https://github.com/takago/vrma-to-text) |
 
+## Endless Motion Generation
+
+Keep VRM avatars moving indefinitely by continuously generating new motions while playing the current animation.
+
+Unlike looping prerecorded animations, VRM-Motion-API enables an ongoing sequence of newly generated motions, making it suitable for autonomous AI characters, interactive avatars, and games.
+
+Try this feature directly in the included Motion Studio using its automatic continuous generation mode.
+
 ## Quick start
 
 Requirements: Linux x86_64, Git, Make, OpenSSL, Python 3, Docker Engine and Docker Compose v2.30+. Generation and capture require an NVIDIA GPU, compatible driver and [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html). Recognition supports CPU execution.
