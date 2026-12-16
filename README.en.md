@@ -1,0 +1,98 @@
+# VRM-Motion-API
+
+**One API and web interface for VRMA generation, recognition and motion capture.**
+
+Generate VRM animations from text or spoken commands, capture human motion from a camera or video stream, and describe VRMA animations in natural language.
+
+[日本語](README.md) · [Releases](https://github.com/takago/VRM-Motion-API/releases)
+
+| Task | Backend |
+|---|---|
+| Text → VRMA | [text-to-vrma](https://github.com/takago/text-to-vrma) |
+| Spoken command → VRMA | [voice-to-vrma](https://github.com/takago/voice-to-vrma) |
+| Video → VRMA | [video-to-vrma](https://github.com/takago/video-to-vrma) |
+| VRMA → text | [vrma-to-text](https://github.com/takago/vrma-to-text) |
+
+## Quick start
+
+Requirements: Linux x86_64, Git, Make, OpenSSL, Python 3, Docker Engine and Docker Compose v2.30+. Generation and capture require an NVIDIA GPU, compatible driver and [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html). Recognition supports CPU execution.
+
+```bash
+git clone --recurse-submodules https://github.com/takago/VRM-Motion-API.git
+cd VRM-Motion-API
+make init
+nano .env
+```
+
+`make init` creates `.env` with a generated API key and creates the model directory. To enable capture, edit the existing line in `.env`:
+
+```dotenv
+VIDEO_TO_VRMA_URL=http://video-to-vrma:28004
+```
+
+```bash
+make config
+make up-all
+```
+
+Generation and capture use GPU 0 by default; recognition uses the CPU. The first run builds images and downloads models. If GPU memory is limited, start only the services you need.
+
+| Start | Command |
+|---|---|
+| API and bundled animation demo (no GPU) | `make up-api` |
+| Text generation | `make up-generation` |
+| Recognition (CPU) | `make up-recognition` |
+| Motion capture | `make up-capture` |
+| Generation and recognition | `make up` |
+| Generation, recognition and capture | `make up-all` |
+| All three, recognition on GPU | `make up-all GPU=1` |
+
+Leave `VIDEO_TO_VRMA_URL=` empty when capture is not used. To disable unused generation/recognition backends in status checks, set their URL variables to empty as well. See [setup](docs/setup.md) for GPU selection and external servers (Japanese).
+
+## Try Motion Studio
+
+Open **[http://127.0.0.1:28003/](http://127.0.0.1:28003/)**. The bundled Milo avatar and waving animation can be played without an API key. For AI features, retrieve your key and enter it in the API connection dialog:
+
+```bash
+sed -n 's/^MOTION_API_KEY=//p' .env
+```
+
+Generate: enter `Wave your right hand.` and generate/play. Recognize: select M2T and analyze the current VRMA. Capture: open the Capture tab, select Camera, start and grant camera access. Stop, load the recorded VRMA into the player, and save or analyze it.
+
+For a remote server, run `ssh -N -L 28003:127.0.0.1:28003 user@server` on your local computer and open the same URL. Browser camera and microphone access require localhost or HTTPS.
+
+![Motion Studio (generation and recognition view)](docs/motion-studio.png)
+
+## Optional: spoken commands
+
+Set your OpenAI-compatible ASR and LLM endpoints in `.env`. Replace the example values with actual endpoints, keys and model names.
+
+```dotenv
+VOICE_ENABLED=1
+ASR_BASE_URL=https://asr.example.org/v1
+ASR_API_KEY=your-asr-key
+ASR_MODEL=whisper
+LLM_BASE_URL=https://llm.example.org/v1
+LLM_API_KEY=your-llm-key
+LLM_MODEL=gemma4
+```
+
+```bash
+make config
+make up-generation
+```
+
+Use the voice command controls in Motion Studio. Spoken commands require the generation backend.
+
+## API and maintenance
+
+- REST: `/v1/motions/generations`, `/v1/motions/descriptions`, `/v1/motions/voice`, `/v1/motions/captures` (project-specific extensions).
+- MCP: `/mcp` (Streamable HTTP). Both use `Authorization: Bearer <MOTION_API_KEY>`.
+- `make status`, `make logs`, `make down` (keeps models), `make update` (updates Git and submodules).
+- For an existing installation, preserve `.env`, run `make update`, set any new configuration and rerun the desired start command.
+
+## Documentation
+
+Detailed guides are currently in Japanese: [Setup and troubleshooting](docs/setup.md), [Motion Studio](docs/studio.md), [Capture](CAPTURE.md), [Voice](docs/voice.md), [REST API and MCP](docs/api.md), [Development](docs/development.md).
+
+Third-party models and dependencies retain their own licenses. The default capture model is InstantHMR `medium-commercial`. See the backend repositories and the [WebUI NOTICE](motion_api/ui/NOTICE.txt).

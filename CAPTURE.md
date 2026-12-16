@@ -1,10 +1,14 @@
-# Video-to-VRMA integration (v0.9.0)
+# Video-to-VRMA — キャプチャ詳細
+
+[READMEに戻る](README.md) · [導入と設定](docs/setup.md)
 
 VRM-Motion-API の Capture バックエンドは `backends/video-to-vrma` の
 v0.1.3 を利用します．Git サブモジュールとして管理し，別コンテナで稼働します．
 既存の generation / recognition / voice 機能は従来どおりです．
 
-## 更新（既存の Git clone に適用）
+## 開発ZIPからの移行（通常のGitクローンには不要）
+
+公開リポジトリからの通常の更新は [更新手順](docs/setup.md#既存環境の更新) を使用してください．
 
 この更新 ZIP は git archive を元にしており，`.git` とサブモジュール本体を含みません．
 **既存の Git clone に更新パッチを適用してください．** サブモジュールを削除・上書きしないでください．
