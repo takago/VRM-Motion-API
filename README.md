@@ -1,5 +1,9 @@
 # VRM-Motion-Engine
 
+**旧名称：VRM-Motion-API**
+
+モーション生成・認識・リアルタイムモーションキャプチャなどの機能拡充に伴い，VRM-Motion-APIからVRM-Motion-Engineへ名称を変更しました．既存のAPIとの互換性は維持されています．
+
 **VRMキャラクターに身体表現能力を与えるオープンソースのモーションエンジン．**
 
 VRM-Motion-Engineは，自律型AIキャラクターシステム [FusionVRM](https://github.com/takago/FusionVRM) を支えるモーションエンジンです．

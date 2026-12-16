@@ -1,5 +1,9 @@
 # VRM-Motion-Engine
 
+**Formerly known as VRM-Motion-API.**
+
+The project has been renamed to VRM-Motion-Engine to reflect its expanded capabilities, including endless motion generation, motion recognition, and real-time motion capture. Existing API compatibility is maintained.
+
 **An open-source motion engine bringing expressive body movements to VRM avatars.**
 
 VRM-Motion-Engine is the motion engine powering [FusionVRM](https://github.com/takago/FusionVRM), an autonomous AI character system.
