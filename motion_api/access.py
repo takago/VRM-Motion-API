@@ -3,7 +3,7 @@ import hmac
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from starlette.datastructures import Headers
-from .capture import CAMERA_PATH, camera_origin_ok
+from .capture import CAMERA_PATH, websocket_auth_mode
 from .protocol import LIMIT
 
 
@@ -51,9 +51,10 @@ class Access:
                 await send(message)
 
             return await self.app(scope, receive, secure)
-        # Browser camera and voice WebSockets authenticate their first message.
+        # Native camera and voice clients authenticate the handshake.
+        # The same-origin browser UI can instead authenticate its first message.
         if ws and (CAMERA_PATH.fullmatch(scope["path"]) or scope["path"] == "/v1/motions/voice/live"):
-            if not camera_origin_ok(headers):
+            if websocket_auth_mode(headers, scope["app"].state.auth) is None:
                 return await send({"type": "websocket.close", "code": 1008})
             return await self.app(scope, receive, send)
         if scope["path"] != "/livez":

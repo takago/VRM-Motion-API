@@ -24,11 +24,13 @@ def make_app(monkeypatch, config=Config()):
     return app
 
 
-def test_two_utterances_without_reconnect(monkeypatch):
+@pytest.mark.parametrize('browser', [False, True])
+def test_two_utterances_without_reconnect(monkeypatch, browser):
     app = make_app(monkeypatch)
     with TestClient(app) as client:
-        with client.websocket_connect(voice_live.VOICE_LIVE_PATH, headers={'Origin':'http://testserver'}) as ws:
-            ws.send_json({'api_key':'key','threshold':0.5})
+        headers = {'Origin':'http://testserver'} if browser else {'Authorization':'Bearer key'}
+        with client.websocket_connect(voice_live.VOICE_LIVE_PATH, headers=headers) as ws:
+            ws.send_json({'api_key':'key','threshold':0.5} if browser else {'threshold':0.5})
             assert ws.receive_json()['type'] == 'ready'
             for _ in range(2):
                 for i in range(10): ws.send_bytes(b'\x01\x00'*512)
@@ -54,8 +56,8 @@ def test_auth(monkeypatch,origin,key,code):
 def test_invalid_frame(monkeypatch):
     app=make_app(monkeypatch)
     with TestClient(app) as client:
-        with client.websocket_connect(voice_live.VOICE_LIVE_PATH) as ws:
-            ws.send_json({'api_key':'key'})
+        with client.websocket_connect(voice_live.VOICE_LIVE_PATH, headers={'Authorization':'Bearer key'}) as ws:
+            ws.send_json({})
             assert ws.receive_json()['type']=='ready'
             ws.send_bytes(b'bad')
             with pytest.raises(WebSocketDisconnect) as exc: ws.receive_json()
@@ -79,8 +81,8 @@ def test_session_limit(monkeypatch):
     app=make_app(monkeypatch)
     app.state.voice_live_sessions=voice_live.MAX_SESSIONS
     with TestClient(app) as client:
-        with client.websocket_connect(voice_live.VOICE_LIVE_PATH) as ws:
-            ws.send_json({'api_key':'key'})
+        with client.websocket_connect(voice_live.VOICE_LIVE_PATH, headers={'Authorization':'Bearer key'}) as ws:
+            ws.send_json({})
             with pytest.raises(WebSocketDisconnect) as exc: ws.receive_json()
             assert exc.value.code==1013
     assert app.state.voice_live_sessions==voice_live.MAX_SESSIONS

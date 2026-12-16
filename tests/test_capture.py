@@ -67,13 +67,30 @@ def test_camera_rejects_bad_auth_and_origin(capture):
     with pytest.raises(WebSocketDisconnect) as exc:
         with c.websocket_connect(PREFIX+'/'+ID+'/camera',headers={'Origin':'https://foreign.example'}): pass
     assert exc.value.code==1008
-    with c.websocket_connect(PREFIX+'/'+ID+'/camera') as ws:
+    with c.websocket_connect(PREFIX+'/'+ID+'/camera', headers={'Origin':'http://testserver'}) as ws:
         ws.send_json({'api_key':'wrong'})
         with pytest.raises(WebSocketDisconnect) as exc: ws.receive_json()
         assert exc.value.code==1008
 
 
-def test_camera_proxy(capture):
+@pytest.mark.parametrize('headers', [
+    {},
+    {'Authorization': 'Bearer wrong'},
+    {'Origin': 'http://testserver', 'Authorization': 'Bearer wrong'},
+    {'Origin': 'https://foreign.example', 'Authorization': 'Bearer gateway-key'},
+])
+def test_camera_handshake_rejected(capture, headers):
+    c,_,_=capture
+    with patch('motion_api.capture.connect') as connect:
+        with pytest.raises(WebSocketDisconnect) as exc:
+            with c.websocket_connect(PREFIX+'/'+ID+'/camera', headers=headers):
+                pass
+        assert exc.value.code == 1008
+        connect.assert_not_called()
+
+
+@pytest.mark.parametrize('browser', [False, True])
+def test_camera_proxy(capture, browser):
     import asyncio
     c,_,_=capture
     sent=[]
@@ -90,8 +107,10 @@ def test_camera_proxy(capture):
         assert url=='ws://capture'+PREFIX+'/'+ID+'/camera'
         return Remote()
     with patch('motion_api.capture.connect',connect):
-        with c.websocket_connect(PREFIX+'/'+ID+'/camera',headers={'Origin':'http://testserver'}) as ws:
-            ws.send_json({'api_key':'gateway-key'})
+        headers = {'Origin':'http://testserver'} if browser else {'Authorization':'Bearer gateway-key'}
+        with c.websocket_connect(PREFIX+'/'+ID+'/camera',headers=headers) as ws:
+            if browser:
+                ws.send_json({'api_key':'gateway-key'})
             assert ws.receive_json()=={'type':'ready'}
             ws.send_bytes(b'jpeg')
             assert ws.receive_json()=={'type':'ack'}

@@ -14,7 +14,7 @@ from functools import lru_cache
 
 from fastapi import WebSocket, WebSocketDisconnect
 from voice_to_vrma.audio.vad import FRAME, FRAME_BYTES, RATE, Segmenter
-from .capture import camera_origin_ok
+from .capture import websocket_auth_mode
 
 VOICE_LIVE_PATH = '/v1/motions/voice/live'
 MAX_SESSIONS = 4
@@ -61,7 +61,8 @@ def wav_bytes(pcm):
 
 
 async def live_voice(ws: WebSocket, load_config):
-    if not camera_origin_ok(ws.headers):
+    auth_mode = websocket_auth_mode(ws.headers, ws.app.state.auth)
+    if auth_mode is None:
         await ws.close(1008)
         return
     await ws.accept()
@@ -70,9 +71,12 @@ async def live_voice(ws: WebSocket, load_config):
     try:
         try:
             hello = await asyncio.wait_for(ws.receive_json(), 5)
-            token = hello.get('api_key') if isinstance(hello, dict) else None
-            if not isinstance(token, str) or not hmac.compare_digest(('Bearer ' + token).encode(), app.state.auth):
-                raise ValueError('auth')
+            if not isinstance(hello, dict):
+                raise ValueError('settings')
+            if auth_mode == 'browser':
+                token = hello.get('api_key')
+                if not isinstance(token, str) or not hmac.compare_digest(('Bearer ' + token).encode(), app.state.auth):
+                    raise ValueError('auth')
         except (ValueError, TypeError, KeyError, TimeoutError):
             await ws.close(1008, 'Invalid API key')
             return

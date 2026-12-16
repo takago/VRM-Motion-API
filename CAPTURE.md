@@ -88,8 +88,10 @@ VRMAチャンクは従来通りバックエンドが生成し，外部クライ�
 | GET | `/{id}/file` | recorded VRMA |
 | WS | `/{id}/camera` | JPEG input |
 
-Camera WebSocket の最初のテキストメッセージは `{"api_key":"MOTION_API_KEYの値"}` です．
-`ready` / `ack` を待ち，次の JPEG を送ります（最大 2 MiB）．URL にキーは含めません．
+Camera WebSocket のネイティブクライアントは Upgrade 時に `Authorization: Bearer <MOTION_API_KEY>` を送信します．接続後の認証 JSON は不要です．
+`ready` を受信してから JPEG を送り，以後 `ack` を待ちます（最大 2 MiB）．URL にキーは含めません．
+任意の Authorization ヘッダを設定できない同一オリジンの内蔵 WebUI では，直接接続時に限り従来の初回 JSON `{"api_key":"MOTION_API_KEYの値"}` を利用できます．外部の汎用ゲートウェイ経由では Bearer ヘッダ方式を使ってください．不正な Authorization ヘッダは JSON 認証にフォールバックしません．
+Engine と内部 video-to-vrma バックエンド間の既存認証プロトコルは変更していません．
 ブラウザの Origin は同一ホストに制限しています．リバースプロキシは公開 Host を維持し，
 WebSocket Upgrade と SSE の非バッファリングを許可してください．既存認識 WebSocket の認証は変更していません．
 

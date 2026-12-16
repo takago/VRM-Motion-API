@@ -64,7 +64,7 @@ API接続後，「マイク ON」を押して話しかけてください．サ�
 
 マイク入力はHTTPSまたはlocalhostが必要です．音声は16 kHzモノラルPCMで，VAD閾値の既定は0.5，Pre-roll 1000 ms，Post-roll 200 ms，無音600 ms，最小発声250 ms，最大発声30秒です．話者識別は行いません．音声ファイル入力は従来どおり利用できます．`VOICE_ENABLED=1` 以外の新規設定は不要です（既存のASR・LLM設定は必要）．
 
-同一オリジンのWebSocket `/v1/motions/voice/live` は最初のJSONメッセージ `{"api_key":"...","threshold":0.5}` で認証し，`ready` 後に512サンプル（1024バイト）の16-bit little-endian PCMフレームを送信します．`speech` と `listening` の状態通知，および確定した発声のWAVバイナリが返ります．WebUIはそのWAVを既存の `/v1/motions/voice/prepare` に送信します．接続上限はAPIプロセスあたり4件です．リバースプロキシではWebSocketを許可してください．
+WebSocket `/v1/motions/voice/live` はネイティブクライアントの場合，Upgrade 時に `Authorization: Bearer <MOTION_API_KEY>` で認証し，最初のJSONメッセージ `{"threshold":0.5}` で設定します．内蔵WebUIの同一オリジン直接接続では，ブラウザの制約により従来の初回JSON `{"api_key":"...","threshold":0.5}` を利用できます．いずれも`ready` 後に512サンプル（1024バイト）の16-bit little-endian PCMフレームを送信します．`speech` と `listening` の状態通知，および確定した発声のWAVバイナリが返ります．WebUIはそのWAVを既存の `/v1/motions/voice/prepare` に送信します．接続上限はAPIプロセスあたり4件です．リバースプロキシではWebSocketを許可してください．
 
 REST API（既存のMOTION_API_KEYで認証）：
 

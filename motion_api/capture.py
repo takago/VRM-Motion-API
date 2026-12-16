@@ -38,7 +38,7 @@ def capture_id(value):
 def camera_origin_ok(headers):
     origin = headers.get('origin')
     if origin is None:
-        return True  # non-browser clients still authenticate the first message
+        return True  # native clients authenticate the handshake
     try:
         u = urlsplit(origin)
         return (u.scheme in ('http', 'https') and not u.path and not u.query
@@ -46,6 +46,20 @@ def camera_origin_ok(headers):
                 and u.netloc.lower() == headers.get('host', '').lower())
     except ValueError:
         return False
+
+
+def websocket_auth_mode(headers, expected):
+    """Bearer handshake for native clients; same-origin WebUI fallback only.
+
+    An invalid explicit Authorization header must never fall back to JSON auth.
+    The fallback still requires a valid API key before any backend is contacted.
+    """
+    if not camera_origin_ok(headers):
+        return None
+    if 'authorization' in headers:
+        return 'bearer' if hmac.compare_digest(
+            headers['authorization'].encode(), expected) else None
+    return 'browser' if 'origin' in headers else None
 
 
 class CaptureBackend:
@@ -174,19 +188,21 @@ def create_capture_router():
 
     @router.websocket('/{id}/camera')
     async def camera(ws: WebSocket, id: str):
-        if not camera_origin_ok(ws.headers):
+        auth_mode = websocket_auth_mode(ws.headers, ws.app.state.auth)
+        if auth_mode is None:
             await ws.close(1008)
             return
         await ws.accept()
         try:
-            try:
-                hello = await asyncio.wait_for(ws.receive_json(), 5)
-            except (ValueError, TypeError, KeyError, TimeoutError):
-                await ws.close(1008, 'Authentication required'); return
-            token = hello.get('api_key') if isinstance(hello,dict) else None
-            if not isinstance(token,str) or not hmac.compare_digest(
-                ('Bearer ' + token).encode(), ws.app.state.auth):
-                await ws.close(1008,'Invalid API key'); return
+            if auth_mode == 'browser':
+                try:
+                    hello = await asyncio.wait_for(ws.receive_json(), 5)
+                except (ValueError, TypeError, KeyError, TimeoutError):
+                    await ws.close(1008, 'Authentication required'); return
+                token = hello.get('api_key') if isinstance(hello,dict) else None
+                if not isinstance(token,str) or not hmac.compare_digest(
+                    ('Bearer ' + token).encode(), ws.app.state.auth):
+                    await ws.close(1008,'Invalid API key'); return
             b = ws.app.state.capture.backend
             if not b.url or not b.headers.get('Authorization'):
                 await ws.close(1011,'Capture backend disabled or not configured'); return
