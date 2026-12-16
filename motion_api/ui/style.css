@@ -549,3 +549,5 @@ dialog p {
 .capture-preview { position: relative; aspect-ratio: 16 / 9; background: #202630; color: white; border-radius: 10px; overflow: hidden; display: grid; place-items: center; margin-bottom: 12px; }
 .capture-preview video, .capture-preview img { width: 100%; height: 100%; object-fit: contain; position: absolute; inset: 0; }
 #captureStatus { white-space: pre-wrap; }
+
+#voiceMic[aria-pressed="true"] { background: #166534; color: white; }

@@ -2,11 +2,12 @@ import { $, msg, installIcons } from "./ui-common.js";
 import { createAPI, events } from "./api-client.js";
 import { createPlayer } from "./player.js";
 import { ContinuousDemo } from "./continuous.js";
-import { voiceRecord } from "./voice-record.js";
+import { voiceListen } from "./voice-record.js";
 
 installIcons();
-const stage = $("stage"), connection = createAPI(), api = connection.api;
+const stage = $("stage"), connection = createAPI(() => stopVoice()), api = connection.api;
 let loading = false, busy = false, controller, captureOwnsPlayer = false;
+let voiceSession = null;
 const player = createPlayer({
   isContinuous: () => !!continuous.session,
   hasCurrentDemo: () => continuous.session?.current != null,
@@ -30,7 +31,7 @@ const continuous = new ContinuousDemo({
 });
 function startDemo(first = randomChoice()) {
   if (!connection.authenticated()) return $("connect").click();
-  if (!player.ready || busy || loading) return;
+  if (!player.ready || busy || loading || voiceSession) return;
   if (!validSettings()) return msg("生成条件を確認してください", true);
   player.play(false);
   busy = true;
@@ -45,7 +46,6 @@ function lock() {
     "open",
     "avatar",
     "generate",
-    "voiceMic",
     "voiceOpen",
     "voiceThreshold",
     "manualMode",
@@ -55,15 +55,19 @@ function lock() {
     "stream",
     "model",
   ])
-    $(id).disabled = busy || loading;
+    $(id).disabled = busy || loading || !!voiceSession;
+  $("studioCapture").disabled = !!voiceSession;
+  $("voiceMic").disabled = !voiceSession && (busy || loading);
+  $("voiceMic").setAttribute("aria-pressed", String(!!voiceSession));
+  $("voiceMic").textContent = voiceSession ? "マイク OFF（停止）" : "マイク ON";
   $("stop").hidden = !busy || !!demo;
-  $("shuffle").disabled = !demo && (busy || loading);
+  $("shuffle").disabled = !demo && (busy || loading || !!voiceSession);
   for (const id of ["loop", "play", "seek", "rewind", "duration", "steps"])
-    $(id).disabled = !!demo;
+    $(id).disabled = !!demo || (["duration", "steps"].includes(id) && !!voiceSession);
   for (const pad of pads) pad.disabled = $("shuffle").disabled;
 }
 async function local(fn) {
-  if (loading || busy) return;
+  if (loading || busy || voiceSession) return;
   loading = true;
   lock();
   msg("");
@@ -213,7 +217,7 @@ function randomChoice(current) {
 }
 
 async function run(isGen) {
-  if (busy || loading) return;
+  if (busy || loading || voiceSession) return;
   if (!connection.authenticated()) {
     $("connect").click();
     return;
@@ -276,15 +280,58 @@ async function run(isGen) {
     lock();
   }
 }
-async function runVoice(file=null) {
+const MAX_VOICE_QUEUE = 3;
+function voiceState(text) { $('voiceState').textContent=text; }
+function stopVoice(error=null) {
+  const session=voiceSession;
+  if (!session) return;
+  voiceSession=null;
+  session.queue.length=0;
+  session.abort.abort();
+  session.job?.abort();
+  voiceState(error ? error.message : 'マイク停止中');
+  if (error) msg(error.message,true);
+  lock();
+}
+async function pumpVoice(session) {
+  if (session.running) return;
+  session.running=true;
+  try {
+    while (voiceSession===session && session.queue.length) {
+      await runVoice(session.queue.shift(),session);
+    }
+  } finally {session.running=false;}
+}
+function startVoice() {
+  if (voiceSession) return stopVoice();
   if (!connection.authenticated()) return $('connect').click();
   if (!player.ready || busy || loading || !validSettings()) return;
-  busy=true; controller=new AbortController(); const signal=controller.signal; lock();
-  $('voiceTranscript').textContent='';
+  const threshold=Number($('voiceThreshold').value);
+  if (!Number.isFinite(threshold) || threshold<0.1 || threshold>0.95) return msg('発声検出閾値を確認してください',true);
+  const session={abort:new AbortController(),queue:[],running:false,job:null};
+  voiceSession=session; lock(); voiceState('マイク接続中…');
+  voiceListen({signal:session.abort.signal, authenticate:connection.cameraAuth, threshold,
+    onState:state=>{if(voiceSession===session) voiceState(state==='speech'?'発声を録音中…':'発声を待っています…');},
+    onUtterance:file=>{
+      if(voiceSession!==session) return;
+      if(session.queue.length>=MAX_VOICE_QUEUE) {msg('音声指示が混み合っています．新しい指示を破棄しました',true);return;}
+      session.queue.push(file);
+      void pumpVoice(session);
+    }
+  }).then(()=>{if(voiceSession===session) stopVoice();},error=>{if(voiceSession===session) stopVoice(error);});
+}
+async function runVoice(file,session=null) {
+  if (session ? voiceSession!==session : !!voiceSession) return;
+  if (!connection.authenticated()) {if(session)stopVoice();else $('connect').click();return;}
+  if (!player.ready || busy || loading || !validSettings()) return;
+  busy=true; controller=new AbortController(); const job=controller, signal=job.signal;
+  if(session) session.job=job;
+  lock(); $('voiceTranscript').textContent='';
   try {
-    const status=await (await api('/v1/motions/voice/status',{signal})).json();
-    if(!status.configured) throw Error('サーバーの音声設定が未構成です');
-    if(!file) file=await voiceRecord(signal);
+    if(!session) {
+      const status=await (await api('/v1/motions/voice/status',{signal})).json();
+      if(!status.configured) throw Error('サーバーの音声設定が未構成です');
+    }
     if(file.size>16*1024*1024) throw Error('音声ファイルが16 MiBを超えています');
     const form=new FormData(); form.append('file',file,file.name);
     msg('音声認識・英語変換中…');
@@ -295,10 +342,10 @@ async function runVoice(file=null) {
     $('prompt').value=plan.prompt; $('duration').value=Math.max(0.2, Math.round(plan.duration*10)/10);
     const result=await generateFile(plan.prompt,signal,'voice.vrma');
     signal.throwIfAborted(); await player.motion(result, true, signal); msg('音声からのモーション生成完了');
-  } catch(e) {msg(signal.aborted?'中止しました':e.message,!signal.aborted);}
-  finally {controller=null; busy=false; lock();}
+  } catch(e) {if(!session || voiceSession===session) msg(signal.aborted?'中止しました':e.message,!signal.aborted);}
+  finally {if(session) session.job=null; controller=null; busy=false; lock();}
 }
-$('voiceMic').onclick=()=>runVoice();
+$('voiceMic').onclick=startVoice;
 $('voiceOpen').onclick=()=> $('voiceFile').click();
 $('voiceFile').onchange=e=>{const file=e.target.files[0];e.target.value='';if(file)runVoice(file);};
 
@@ -315,12 +362,12 @@ local(async () => {
 // Capture shares the player, authentication and busy state with Motion Studio.
 window.motionCaptureStudio = {
   authenticated: connection.authenticated,
-  available: () => player.ready && !loading && !busy,
+  available: () => player.ready && !loading && !busy && !voiceSession,
   connect: () => $("connect").click(),
   api,
   cameraAuth: connection.cameraAuth,
   begin() {
-    if (!player.ready || loading || busy || !player.beginCapture()) return false;
+    if (!player.ready || loading || busy || voiceSession || !player.beginCapture()) return false;
     captureOwnsPlayer = busy = true;
     lock();
     $("stop").hidden = true;
@@ -338,6 +385,7 @@ window.motionCaptureStudio = {
   load: file => local(() => player.motion(file, true)),
 };
 addEventListener("pagehide", event => {
+  stopVoice();
   controller?.abort();
   continuous.stop();
   if (!event.persisted) player.dispose();

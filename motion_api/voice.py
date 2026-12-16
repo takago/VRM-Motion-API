@@ -9,10 +9,11 @@ from pathlib import Path
 from typing import Literal
 
 import httpx
-from fastapi import APIRouter, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Form, HTTPException, UploadFile, WebSocket
 from voice_to_vrma import VoiceToVRMA
 from voice_to_vrma.config import ASR, LLM, Motion, Config
 from .voice_env import read_voice_env
+from .voice_live import VOICE_LIVE_PATH, live_voice
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -99,6 +100,10 @@ async def plan_bytes(data, filename, duration):
 
 def create_voice_router(generate, Generate):
     router = APIRouter()
+    @router.websocket(VOICE_LIVE_PATH)
+    async def voice_live(ws: WebSocket):
+        await live_voice(ws, load_voice_config)
+
     @router.get('/v1/motions/voice/status')
     async def voice_status():
         try:

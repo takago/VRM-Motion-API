@@ -1,6 +1,6 @@
 import { $, msg } from "./ui-common.js";
 
-export function createAPI() {
+export function createAPI(onDisconnect = () => {}) {
   let key = "", requestNo = 0;
   async function api(path, opts = {}, token = key) {
     const res = await fetch(path, {
@@ -23,6 +23,7 @@ export function createAPI() {
   function disconnect() {
     ++requestNo;
     key = "";
+    onDisconnect();
     $("status").textContent = "API接続";
     $("connect").className = "";
     $("key").value = "";
@@ -69,7 +70,7 @@ export function createAPI() {
       $("check").disabled = false;
     }
   };
-  return { api, authenticated: () => !!key, cameraAuth: socket => socket.send(JSON.stringify({api_key:key})) };
+  return { api, authenticated: () => !!key, cameraAuth: (socket, options={}) => socket.send(JSON.stringify({...options, api_key:key})) };
 }
 
 export async function events(response, callback) {

@@ -51,8 +51,8 @@ class Access:
                 await send(message)
 
             return await self.app(scope, receive, secure)
-        # Browser camera WebSocket authenticates its first message; other WS routes remain header-only.
-        if ws and CAMERA_PATH.fullmatch(scope["path"]):
+        # Browser camera and voice WebSockets authenticate their first message.
+        if ws and (CAMERA_PATH.fullmatch(scope["path"]) or scope["path"] == "/v1/motions/voice/live"):
             if not camera_origin_ok(headers):
                 return await send({"type": "websocket.close", "code": 1008})
             return await self.app(scope, receive, send)

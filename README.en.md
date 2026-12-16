@@ -95,7 +95,7 @@ make config
 make up-generation
 ```
 
-Use the voice command controls in Motion Studio. Spoken commands require the generation backend.
+Turn the microphone on once in Motion Studio and issue successive spoken commands with automatic Silero VAD endpoint detection, or upload an audio file. Spoken commands require the generation backend.
 
 ## API and maintenance
 

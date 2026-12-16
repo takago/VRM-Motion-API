@@ -107,7 +107,7 @@ make config
 make up-generation
 ```
 
-WebUIで音声指示を選び，マイクまたは音声ファイルを使用します．詳しくは[音声設定](docs/voice.md)へ．
+WebUIで「マイク ON」を押せば，Silero VADによる発声終了検出で音声指示を連続して利用できます．音声ファイル入力にも対応します．詳しくは[音声設定](docs/voice.md)へ．
 
 ## 運用コマンド
 

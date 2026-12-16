@@ -6,7 +6,7 @@
 
 独立版 [voice-to-vrma](https://github.com/takago/voice-to-vrma) v0.4.1 のASR・英語動作記述変換を利用します．生成は既存のサーバ内部関数を呼び出します．音声処理用GPUは不要です．
 
-ソースは `backends/voice-to-vrma` のGit submoduleから取得します．初期固定先は v0.4.1（`b72e12a0083cfddada0d5c75c956afe1389c2bc2`）です．通常のGitクローンでは `make modules` が固定済みコミットを取得し，DockerビルドでPythonパッケージをインストールします．マイク用の追加依存関係はAPIコンテナにはインストールしません．
+ソースは `backends/voice-to-vrma` のGit submoduleから取得します．初期固定先は v0.4.1（`b72e12a0083cfddada0d5c75c956afe1389c2bc2`）です．通常のGitクローンでは `make modules` が固定済みコミットを取得し，DockerビルドでPythonパッケージをインストールします．WebUIのVADはCPU版ONNX Runtimeで実行します．Silero VAD 6.2.0のMITライセンス付きモデルをビルド時に取得し，PyTorchやマイクデバイス用の追加ライブラリはインストールしません．
 
 
 ### 音声機能の設定（.env）
@@ -58,7 +58,13 @@ docker compose logs --tail=100 motion-api
 ログにはASR/LLMの段階，例外の種類，TLS証明書検証コード，DNS/OSエラー番号，HTTPステータスなどを記録します．APIキー，生の例外メッセージ，音声，認識文，レスポンス本文は記録しません．例えば `SSLCertVerificationError -> certificate_verify_code=20` は発行元証明書を確認できなかったことを示します．ブラウザへのエラー応答は従来どおり簡潔に保ちます．TLS設定自体が不正な場合は503を返します．
 
 
-WebUIではAPI接続後にマイク入力または音声ファイルを選ぶと，認識結果と英語プロンプトが表示され，生成・再生が行われます．マイク入力はHTTPSまたはlocalhostで，ブラウザのRMS閾値による単発の発声検出を行います．Pre-roll 1000 ms，Post-roll 200 ms，無音600 ms，最大発声30秒です．Silero VADではありません．音声ファイル入力はブラウザのマイク許可不要です．
+### WebUIの連続音声指示（v0.10.1）
+
+API接続後，「マイク ON」を押して話しかけてください．サーバ側のSilero VADが発声終了を検出し，自動で音声認識・英語動作記述変換・モーション生成・再生を行います．処理中もマイクは維持し，次の指示を順番に処理します（処理中の1件と待機3件まで，超過時は新しい指示を破棄）．新しいモーションが生成されると現在の再生を置き換えます．「マイク OFF（停止）」でマイク・WebSocketを閉じ，未処理の指示と進行中のブラウザ側リクエストを中止します．既にバックエンドで実行中の推論が即時停止するとは限りません．
+
+マイク入力はHTTPSまたはlocalhostが必要です．音声は16 kHzモノラルPCMで，VAD閾値の既定は0.5，Pre-roll 1000 ms，Post-roll 200 ms，無音600 ms，最小発声250 ms，最大発声30秒です．話者識別は行いません．音声ファイル入力は従来どおり利用できます．`VOICE_ENABLED=1` 以外の新規設定は不要です（既存のASR・LLM設定は必要）．
+
+同一オリジンのWebSocket `/v1/motions/voice/live` は最初のJSONメッセージ `{"api_key":"...","threshold":0.5}` で認証し，`ready` 後に512サンプル（1024バイト）の16-bit little-endian PCMフレームを送信します．`speech` と `listening` の状態通知，および確定した発声のWAVバイナリが返ります．WebUIはそのWAVを既存の `/v1/motions/voice/prepare` に送信します．接続上限はAPIプロセスあたり4件です．リバースプロキシではWebSocketを許可してください．
 
 REST API（既存のMOTION_API_KEYで認証）：
 
