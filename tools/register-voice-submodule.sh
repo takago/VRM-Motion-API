@@ -7,7 +7,7 @@ url=https://github.com/takago/voice-to-vrma.git
 pin=b72e12a0083cfddada0d5c75c956afe1389c2bc2
 tag=v0.4.1
 fail() { printf '%s\n' "$*" >&2; exit 1; }
-[ "$(git rev-parse --show-toplevel)" = "$(pwd -P)" ] || fail 'Run in a Git clone of VRM-Motion-API.'
+[ "$(git rev-parse --show-toplevel)" = "$(pwd -P)" ] || fail 'Run in a Git clone of VRM-Motion-Engine.'
 [ "$(git config -f .gitmodules --get "submodule.$path.url")" = "$url" ] || fail 'Unexpected voice-to-vrma URL in .gitmodules.'
 entry=$(git ls-files --stage -- "$path")
 if [ -z "$entry" ]; then

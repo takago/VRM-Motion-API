@@ -14,6 +14,7 @@ def test_new_init_and_existing_settings(tmp_path):
     env = tmp_path / ".env"
     content = env.read_text()
     assert f"VIDEO_TO_VRMA_URL={URL}\n" in content
+    assert "VIDEO_ENABLED=0\n" in content
     key = next(line.split("=", 1)[1] for line in content.splitlines() if line.startswith("MOTION_API_KEY="))
     assert len(key) == 64
     assert (tmp_path / "models").is_dir()
@@ -23,6 +24,7 @@ def test_new_init_and_existing_settings(tmp_path):
     assert env.read_text() == custom
 
 
-def test_compose_distinguishes_unset_and_explicit_empty():
-    # Compose's '-' expansion defaults only when unset; ':-' would override empty.
-    assert '${VIDEO_TO_VRMA_URL-http://video-to-vrma:28004}' in (ROOT / 'compose.yaml').read_text()
+def test_compose_preserves_legacy_blank_settings():
+    compose = (ROOT / "compose.yaml").read_text()
+    assert "${VIDEO_TO_VRMA_URL-}" in compose
+    assert "${VIDEO_ENABLED-}" in compose

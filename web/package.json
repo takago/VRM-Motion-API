@@ -3,8 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node avatar.mjs && node licenses.mjs && esbuild app.js --bundle --minify --legal-comments=inline --outfile=../motion_api/ui/app.js",
-    "licenses": "node licenses.mjs"
+    "build": "node avatar.mjs && node licenses.mjs && npm run build:ui",
+    "licenses": "node licenses.mjs",
+    "build:ui": "esbuild app.js --bundle --minify --legal-comments=inline --outfile=../motion_api/ui/app.js",
+    "test": "node --test test/*.test.js"
   },
   "dependencies": {
     "three": "0.180.0",

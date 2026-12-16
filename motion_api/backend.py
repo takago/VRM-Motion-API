@@ -9,8 +9,8 @@ from .transport import MAX_CONTROL_RESPONSE, close_response, read_limited
 
 
 class Backend:
-    def __init__(self, env, default, token, client):
-        self.url = os.getenv(env, default).strip().rstrip("/")
+    def __init__(self, env, default, token, client, *, url=None):
+        self.url = (os.getenv(env, default) if url is None else url).strip().rstrip("/")
         parts = urlsplit(self.url)
         if self.url and (
             parts.scheme not in ("http", "https")

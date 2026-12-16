@@ -1,3 +1,11 @@
+# Compile the checked-in UI source using the pinned npm lockfile.
+FROM node:22-bookworm-slim AS studio-build
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY web/*.js ./
+RUN mkdir -p ../motion_api/ui && npm run build:ui
+
 FROM python:3.12-slim-bookworm
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
@@ -9,6 +17,7 @@ COPY backends/voice-to-vrma/ /tmp/voice-to-vrma/
 RUN pip install --no-cache-dir /tmp/voice-to-vrma && rm -rf /tmp/voice-to-vrma
 
 COPY motion_api/ motion_api/
+COPY --from=studio-build /src/motion_api/ui/app.js motion_api/ui/app.js
 USER 1000:1000
 EXPOSE 28003
 HEALTHCHECK --interval=20s --timeout=5s CMD ["python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:28003/livez', timeout=3)"]

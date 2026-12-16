@@ -1,4 +1,4 @@
-"""Gateway for the optional video-to-vrma v0.1.3 service."""
+"""Gateway for the optional video-to-vrma service."""
 import asyncio
 import hmac
 import json

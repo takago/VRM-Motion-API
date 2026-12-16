@@ -11,3 +11,8 @@
 !backends/voice-to-vrma/voice_to_vrma/
 !backends/voice-to-vrma/voice_to_vrma/**
 **/__pycache__/
+
+!web/
+!web/package.json
+!web/package-lock.json
+!web/*.js

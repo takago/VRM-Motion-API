@@ -8,7 +8,12 @@
   const active = s => s && ['waiting','running'].includes(s.state);
   const status = text => { $('captureStatus').textContent = text; };
   const json = async (suffix, opts) => (await studio.api(base+suffix,opts)).json();
-  const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
+  const delay = (ms, signal) => new Promise(resolve => {
+    if (signal?.aborted) return resolve();
+    const done = () => { clearTimeout(timer); signal?.removeEventListener('abort',done); resolve(); };
+    const timer = setTimeout(done,ms);
+    signal?.addEventListener('abort',done,{once:true});
+  });
   function controls() {
     const running = !!task || active(session);
     $('captureStart').disabled = pending || !!task;
@@ -79,6 +84,8 @@
     return navigator.mediaDevices.getUserMedia({video,audio:false});
   }
   function release(t) {
+    if (t.released) return;
+    t.released=true;
     t.abort.abort();
     clearTimeout(t.cameraTimer);clearTimeout(t.ackTimer);
     if(t.socket && t.socket.readyState<2)t.socket.close();
@@ -146,7 +153,7 @@
       render(s);studio.pose(s);
       if(!active(s))return;
       if(!t.media && s.state==='running' && tick-previewAt>=150){previewAt=tick;await showPreview(t);}
-      await delay(Math.max(0,1000/t.fps-(performance.now()-tick)));
+      await delay(Math.max(0,1000/t.fps-(performance.now()-tick)),t.abort.signal);
     }
   }
   $('captureStart').onclick=async()=>{

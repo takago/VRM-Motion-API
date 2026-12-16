@@ -24,13 +24,13 @@ Dockerのソケット権限がない場合は，管理者が適切な権限を�
 ```bash
 git status
 git submodule status
-cp -p .env "$HOME/VRM-Motion-API.env.backup-$(date +%Y%m%d-%H%M%S)"
+cp -p .env "$HOME/VRM-Motion-Engine.env.backup-$(date +%Y%m%d-%H%M%S)"
 make update
 make init
 ```
 
 `make update` は現在のブランチをfast-forwardで更新し，固定されたサブモジュールを取得します．タグにdetached checkoutしている場合は，更新するブランチに切り替えてください．`make init` は既存の `.env` を上書きしません．
-新規環境ではキャプチャのURLは設定済みです．既存の `.env` に `VIDEO_TO_VRMA_URL=` と明示的に空欄が設定されている場合のみ，キャプチャを追加するときに `VIDEO_TO_VRMA_URL=http://video-to-vrma:28004` に変更してください．未記載の場合はComposeの既定値が使われます．既存の単体版が同じUDPポートを使っている場合は停止するかポートを変更してください．
+新規環境の `.env` は `VIDEO_ENABLED=0` と内部URLを含みます．`make up-all` は映像を有効にして起動するためURLの編集は不要です．通常の `make up` で映像を使う場合は `VIDEO_ENABLED=1` を追加・変更します．旧設定でフラグがない場合はURLによる有効・無効を維持します．既存の単体版が同じUDPポートを使っている場合は停止するかポートを変更してください．
 
 ```bash
 make config
@@ -38,9 +38,11 @@ make up-all
 make status
 ```
 
-認識をGPUで使用していた場合は `make up-all GPU=1` にします．キャプチャが不要なら従来どおり `make up`（または `make up GPU=1`）で起動し，キャプチャURLを空欄にします．サービスを減らす場合は先に `make down` を実行します．同じComposeプロジェクト・モデル保存先を使用し，`.env` の秘密情報をコミットしないでください．
+認識をGPUで使用していた場合は `make up-all GPU=1` にします．キャプチャが不要なら従来どおり `make up`（または `make up GPU=1`）で起動し，`VIDEO_ENABLED=0` にします．サービスを減らす場合は先に `make down` を実行します．同じComposeプロジェクト・モデル保存先を使用し，`.env` の秘密情報をコミットしないでください．
 
 ## キャプチャ設定
+
+外部のキャプチャサーバーを使う場合は `VIDEO_ENABLED=1` と `VIDEO_TO_VRMA_URL` を設定し，`make up` で起動します．`make up-all` と `make up-capture` はローカル専用なので，外部URLが設定されている場合はエラーを表示します．
 
 `.env` の `CAPTURE_GPU` はホストのGPU番号またはUUIDです．`CAPTURE_BIND_IP` と `CAPTURE_SRT_PORT` はホスト側のSRT受信IPとUDPポートを指定します．標準は `127.0.0.1:9001` です．LANから受信する場合はホストのLAN IPを設定してアクセスを制限します．その他は [CAPTURE.md](../CAPTURE.md) と [.env.example](../.env.example) を参照してください．
 

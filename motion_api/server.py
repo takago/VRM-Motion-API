@@ -29,6 +29,7 @@ from .mcp_api import MotionStore, build_server
 from .capture import CaptureBackend, create_capture_router
 from .access import Access, error
 from .backend import Backend
+from .video_env import read_video_env
 from .protocol import LIMIT, MODELS, GEN, REC
 from .transport import (UpstreamStream, close_response, lines_limited,
                         read_limited, relay_pair)
@@ -78,7 +79,7 @@ async def lifespan(app):
             LIMIT, os.getenv("MOTION_PUBLIC_BASE_URL") or "http://127.0.0.1:28003"
         )
         app.state.capture = CaptureBackend(Backend(
-            "VIDEO_TO_VRMA_URL", "", "CAPTURE_API_KEY", client
+            "VIDEO_TO_VRMA_URL", "", "CAPTURE_API_KEY", client, url=read_video_env()
         ))
         # Separate optional backend so existing generation/recognition contracts stay intact.
         server = build_server(app.state.store, health, generate, recognize, Generate,

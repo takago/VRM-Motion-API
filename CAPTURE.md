@@ -2,39 +2,15 @@
 
 [READMEに戻る](README.md) · [導入と設定](docs/setup.md)
 
-VRM-Motion-Engine の Capture バックエンドは `backends/video-to-vrma` の
-v0.1.3 を利用します．Git サブモジュールとして管理し，別コンテナで稼働します．
-既存の generation / recognition / voice 機能は従来どおりです．
-
-## 開発ZIPからの移行（通常のGitクローンには不要）
-
-公開リポジトリからの通常の更新は [更新手順](docs/setup.md#既存環境の更新) を使用してください．
-
-この更新 ZIP は git archive を元にしており，`.git` とサブモジュール本体を含みません．
-**既存の Git clone に更新パッチを適用してください．** サブモジュールを削除・上書きしないでください．
-
-```sh
-git status
-git submodule status
-# backends/video-to-vrma が未登録の場合だけ：
-# git submodule add https://github.com/takago/video-to-vrma.git backends/video-to-vrma
-# 動作確認済みのタグを使用する場合：
-git submodule update --init --recursive -- backends/video-to-vrma
-git -C backends/video-to-vrma fetch --tags
-git -C backends/video-to-vrma checkout --detach v0.1.3
-git add backends/video-to-vrma
-```
-
-すでに v0.1.3 の gitlink が記録済みなら変更は不要です．
-`git apply --check` で更新パッチの適用を確認してから `git apply` します．
+VRM-Motion-Engine の Capture バックエンドは `backends/video-to-vrma` を使用します．Gitサブモジュールとして固定され，別コンテナで稼働します．通常の更新は [更新手順](docs/setup.md#既存環境の更新) に従ってください．
 
 ## 設定
 
-新規環境では以下の値が既定値であり，編集は不要です．既存の `.env` は維持されます．
-旧版で `VIDEO_TO_VRMA_URL=` が空欄の場合は，キャプチャを使用するときだけ下記のURLを設定してください．
+`make up-all` または `make up-capture` でローカルキャプチャを起動する場合，URLの編集は不要です．通常の `make up` でも利用する場合は `VIDEO_ENABLED=1` とします．既存の `.env` は維持されます．
 GPUやSRT受信先を変更する場合は `.env` を編集してください．重複行は作らないでください．
 
 ```dotenv
+VIDEO_ENABLED=1
 VIDEO_TO_VRMA_URL=http://video-to-vrma:28004
 CAPTURE_GPU=0
 CAPTURE_BIND_IP=127.0.0.1
@@ -43,7 +19,7 @@ CAPTURE_SRT_PORT=9001
 
 `CAPTURE_API_KEY` を未設定または空にすると既存の `MOTION_API_KEY` が使われます．
 異なるバックエンドキーを指定することもできます．ブラウザに渡すのは常に `MOTION_API_KEY` です．
-Capture を無効にする場合は `VIDEO_TO_VRMA_URL=` とします．
+Captureを無効にする場合は `VIDEO_ENABLED=0` とし，`make down` の後で `make up` を実行します．`make up-all` と `make up-capture` はこのフラグを上書きして有効にします．旧設定でフラグ未記載の場合は従来のURL指定による有効・無効を維持します．
 
 同じホストで単体版 video-to-vrma が起動中の場合，そのままでは UDP 9001 が競合します．
 単体版のディレクトリで `make down` を実行するか，`CAPTURE_SRT_PORT` を変更してください．

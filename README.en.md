@@ -56,11 +56,11 @@ Generation and capture use GPU 0 by default; recognition uses the CPU. The first
 | Text generation | `make up-generation` |
 | Recognition (CPU) | `make up-recognition` |
 | Motion capture | `make up-capture` |
-| Generation and recognition | `make up` |
+| Generation and recognition (capture too if VIDEO_ENABLED=1) | `make up` |
 | Generation, recognition and capture | `make up-all` |
 | All three, recognition on GPU | `make up-all GPU=1` |
 
-Start only the backends you need. To mark an unused backend as disabled in status checks, explicitly set its URL variable to an empty value (for example, `VIDEO_TO_VRMA_URL=`). See [setup](docs/setup.md) for GPU selection and external servers (Japanese).
+Set `VIDEO_ENABLED=1` or `0` in `.env` to enable or disable capture for `make up`. The explicit `make up-all` and `make up-capture` targets enable video and start the local capture service. Run `make down` before reducing the set of running services. See [setup](docs/setup.md) for GPU selection and external servers (Japanese).
 
 ## Try Motion Studio
 

@@ -66,11 +66,11 @@ make up-all
 | 文章から動作を生成 | `make up-generation` |
 | VRMAを認識（CPU） | `make up-recognition` |
 | カメラからモーションキャプチャ | `make up-capture` |
-| 生成・認識（キャプチャなし） | `make up` |
+| 生成・認識（VIDEO_ENABLED=1ならキャプチャも起動） | `make up` |
 | 生成・認識・キャプチャ | `make up-all` |
 | 上記すべて，認識もGPU | `make up-all GPU=1` |
 
-使わないバックエンドは起動しなくても構いません．ヘルスチェックで無効として扱う場合は，対応するURLを `.env` で明示的に空欄にします（例：`VIDEO_TO_VRMA_URL=`）．GPUの割り当てや外部サーバへの接続は[設定ガイド](docs/setup.md)を参照してください．
+映像キャプチャは `.env` の `VIDEO_ENABLED=1` で有効，`VIDEO_ENABLED=0` で無効にできます．`make up-all` と `make up-capture` は明示的に映像を有効にしてローカルサービスを起動します．起動するサービスを減らす場合は先に `make down` を実行してください．GPUの割り当てや外部サーバへの接続は[設定ガイド](docs/setup.md)を参照してください．
 
 ### 4. ブラウザで試す
 

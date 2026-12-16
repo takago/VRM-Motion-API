@@ -1,7 +1,8 @@
 COMPOSE = docker compose -f compose.yaml $(if $(filter 1,$(GPU)),-f compose.gpu.yaml)
 ALL = $(COMPOSE) --profile generation --profile recognition
-CAPTURE = $(COMPOSE) --profile capture
+CAPTURE = VIDEO_ENABLED=1 $(COMPOSE) --profile capture
 EVERY = $(ALL) --profile capture
+ALL_CAPTURE = VIDEO_ENABLED=1 $(EVERY)
 .PHONY: init modules voice-module register-voice up up-api up-generation up-recognition down logs status test update config
 init:
 	sh docker-init.sh
@@ -15,7 +16,8 @@ voice-module:
 modules: voice-module
 	git submodule update --init --recursive
 up: modules
-	$(ALL) up -d --build
+	@extra=$$($(ALL) config --format json | python3 motion_api/video_env.py --profile) && \
+	  $(ALL) $$extra up -d --build
 up-api: voice-module
 	$(COMPOSE) up -d --build motion-api
 up-generation: voice-module
@@ -25,15 +27,15 @@ up-recognition: voice-module
 	git submodule update --init backends/vrma-to-text
 	$(COMPOSE) --profile recognition up -d --build
 capture-module:
-	@git ls-files --stage -- backends/video-to-vrma | grep -q '^160000 ' || { echo "Missing video-to-vrma gitlink; register the v0.1.3 submodule first." >&2; exit 1; }
+	@git ls-files --stage -- backends/video-to-vrma | grep -q '^160000 ' || { echo "Missing video-to-vrma gitlink; use a recursive Git clone." >&2; exit 1; }
 	git submodule update --init --recursive -- backends/video-to-vrma
 	@test -f backends/video-to-vrma/Dockerfile
 capture-config:
-	@$(CAPTURE) config --format json | python3 -c 'import json,sys; e=json.load(sys.stdin)["services"]["motion-api"]["environment"]; sys.exit(0 if e.get("VIDEO_TO_VRMA_URL") else "Set VIDEO_TO_VRMA_URL=http://video-to-vrma:28004 in .env")'
+	@$(CAPTURE) config --format json | python3 motion_api/video_env.py --require-local
 up-capture: voice-module capture-module capture-config
 	$(CAPTURE) up -d --build motion-api video-to-vrma
 up-all: modules capture-module capture-config
-	$(EVERY) up -d --build
+	$(ALL_CAPTURE) up -d --build
 down:
 	$(EVERY) down
 logs:
@@ -43,6 +45,7 @@ status:
 config:
 	$(EVERY) config -q
 	$(EVERY) config --format json | python3 motion_api/voice_env.py
+	$(EVERY) config --format json | python3 motion_api/video_env.py
 test:
 	$(COMPOSE) exec -T motion-api python -m motion_api.smoke
 update:
@@ -55,3 +58,9 @@ test-mcp:
 	$(COMPOSE) exec -T motion-api python -m motion_api.mcp_smoke
 
 .PHONY: capture-module capture-config up-capture up-all
+
+.PHONY: build-ui test-ui
+build-ui:
+	cd web && npm ci --no-audit --no-fund && npm run build:ui
+test-ui:
+	cd web && npm test
