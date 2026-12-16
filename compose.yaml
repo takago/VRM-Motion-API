@@ -28,6 +28,14 @@ services:
       LLM_TIMEOUT: "${LLM_TIMEOUT:-60}"
       LLM_RETRIES: "${LLM_RETRIES:-2}"
       VOICE_DURATION: "${VOICE_DURATION:-4}"
+      SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
+    volumes:
+      - type: bind
+        source: "${MOTION_CA_CERT_FILE:-/etc/ssl/certs/ca-certificates.crt}"
+        target: /etc/ssl/certs/ca-certificates.crt
+        read_only: true
+        bind:
+          create_host_path: false
     networks: [generation, recognition]
   text-to-vrma:
     profiles: [generation]

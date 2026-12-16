@@ -66,4 +66,10 @@ def test_compose_voice_variables_only_api():
     expected = {line.split('=',1)[0] for line in (root/'.env.example').read_text().splitlines() if line.startswith(('VOICE_', 'ASR_', 'LLM_'))}
     assert expected <= set(services['motion-api']['environment'])
     assert all(not expected.intersection(s.get('environment',{})) for k,s in services.items() if k != 'motion-api')
-    assert not services['motion-api'].get('volumes')
+    api = services['motion-api']
+    assert api['environment']['SSL_CERT_FILE'] == '/etc/ssl/certs/ca-certificates.crt'
+    assert api['volumes'] == [{
+        'type': 'bind', 'source': '${MOTION_CA_CERT_FILE:-/etc/ssl/certs/ca-certificates.crt}',
+        'target': '/etc/ssl/certs/ca-certificates.crt', 'read_only': True,
+        'bind': {'create_host_path': False}}]
+    assert all('SSL_CERT_FILE' not in s.get('environment', {}) for k,s in services.items() if k != 'motion-api')

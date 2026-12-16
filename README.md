@@ -297,24 +297,49 @@ VRMAの生成と動作認識を1つのURLで利用するためのゲートウェ
 
 標準構成でホストに公開するのは **VRM-Motion-APIの28003番ポート** だけです．クライアントは同じ接続先とAPIキーで生成・認識・音声指示を使えます（音声機能は任意）．
 
+### 論理構成
+
 ```mermaid
 flowchart TB
-    mcp["MCPクライアント"] -->|/mcp| api
-    client["VRMアプリ・curl"] -->|直接接続| api
-    client -.->|任意| gateway["OpenAI-Compat-Gateway"]
-    gateway -.->|パススルー| api
-    subgraph stack["Docker Compose"]
-        api["VRM-Motion-API · 28003<br/>Bearer認証・リクエスト振り分け"]
-        api -->|生成用ネットワーク| gen["text-to-vrma · 8787<br/>ARDY · GPU"]
-        api -->|認識用ネットワーク| rec["vrma-to-text · 28002<br/>MG-MotionLLM · CPU / GPU"]
-        gen --- weights[("生成モデル<br/>Dockerボリューム")]
-        rec --- files[("認識モデル<br/>ホストの models/")]
-        api --> voice["voice-to-vrma · Pythonライブラリ"]
+    client["VRMアプリ・Unity・外部クライアント"] --> api
+    subgraph stack["VRM-Motion-API"]
+        api["REST API / MCP / WebUI"]
+        api --> gen["text-to-vrma<br/>テキスト → VRMA"]
+        api --> rec["vrma-to-text<br/>VRMA → テキスト"]
+        api --> voice["voice-to-vrma<br/>音声 → VRMA"]
     end
-    voice --> asr["外部ASR / LLM API"]
 ```
 
-実線は直接接続，破線は既存のゲートウェイを経由する場合の経路です．内部の2サービスはそれぞれ専用ネットワークでAPIと通信します．外部の推論サーバーを利用する場合は，[設定](#設定)で接続先と認証キーを指定します．
+3つは対等な機能モジュールです．音声指示はASR・LLMで英語の動作記述に変換した後，API内部の既存の生成処理を経由してtext-to-vrmaを利用します．この処理にvrma-to-textは関与しません．
+
+```mermaid
+flowchart LR
+    audio["音声"] --> voice["voice-to-vrma"]
+    voice -->|英語プロンプト| dispatch["API内部の生成処理"]
+    dispatch --> gen["text-to-vrma"] --> vrma["VRMA"]
+    voice <-->|音声認識・英語変換| external["外部ASR / LLM"]
+```
+
+### 実行構成
+
+```mermaid
+flowchart TB
+    client["クライアント"] --> api
+    client -.-> gateway["OpenAI-Compat-Gateway（任意）"] -.-> api
+    subgraph stack["Docker Compose"]
+        subgraph core["APIコンテナ · CPU"]
+            api["VRM-Motion-API · 28003"]
+            api --- voice["voice-to-vrma · Pythonライブラリ"]
+        end
+        api -->|生成用ネットワーク| gen["text-to-vrma · 8787<br/>ARDY · GPU"]
+        api -->|認識用ネットワーク| rec["vrma-to-text · 28002<br/>MG-MotionLLM · CPU / GPU"]
+        gen --- weights[("生成モデル・Dockerボリューム")]
+        rec --- files[("認識モデル・ホストの models/")]
+    end
+    voice --> external["外部ASR / LLM API"]
+```
+
+内部の2サービスはそれぞれ専用ネットワークでAPIと通信します．外部の推論サーバーを利用する場合は，[設定](#設定)で接続先と認証キーを指定します．
 
 ## テストと開発
 
@@ -339,7 +364,7 @@ WebUI用のJavaScript，モデル，サンプルはリポジトリに収録し�
 
 ソースは `backends/voice-to-vrma` のGit submoduleから取得します．初期固定先は v0.4.1（`b72e12a0083cfddada0d5c75c956afe1389c2bc2`）です．通常のGitクローンでは `make modules` が固定済みコミットを取得し，DockerビルドでPythonパッケージをインストールします．マイク用の追加依存関係はAPIコンテナにはインストールしません．
 
-### v0.8.2 開発ZIPからの初回移行
+### v0.8.3 開発ZIPからの初回移行
 
 ZIPにはGitのgitlink（サブモジュールの参照情報）が含まれないため，既存のGitクローンにソースを適用した後，一度だけ `make register-voice` を実行してください．これは公開タグのコミットを照合し，submoduleを登録して `.gitmodules` とgitlinkをステージします．`make modules` と `make up-api` でビルドできます．既存の2つのsubmoduleは変更しません．v0.8.0開発版から移行する場合は，旧 `vendor/voice-to-vrma` を確認して削除してください．
 
@@ -364,7 +389,7 @@ ASRとLLMのURL，モデル，APIキーは独立版で動作確認済みの値�
 
 `VOICE_ENABLED=0`（既定）では音声機能を無効にし，従来の生成・認識は利用できます．v0.8.1以前の `voice-config/config.yaml` は読み込まれません．既に利用している場合は設定値を `.env` に移し，古い設定ファイルは不要になってから削除してください．旧ディレクトリも秘密情報保護のためGit管理対象外のままにしています．
 
-外部APIのURLはコンテナから到達可能なものを指定します（127.0.0.1はコンテナ自身）．TLS検証はシステムCAを使い，無効化しません．独自CAを使う場合はコンテナにもCAを登録してください．`.env` はGit管理対象外です．`chmod 600 .env` を推奨します．Composeではシェルでexport済みの同名変数が `.env` より優先される点に注意してください．
+外部APIのURLはコンテナから到達可能なものを指定します（127.0.0.1はコンテナ自身）．TLS検証はホストのCAバンドルを使い，無効化しません．詳細は次の項目を参照してください．`.env` はGit管理対象外です．`chmod 600 .env` を推奨します．Composeではシェルでexport済みの同名変数が `.env` より優先される点に注意してください．
 
 ```bash
 make config
@@ -372,6 +397,25 @@ make up-api
 ```
 
 `make config` は設定の妥当性を確認します（外部APIへの接続試験は行いません）．設定内容やAPIキーは表示しません．`make up-api` でAPIコンテナを再構築します．モーションバックエンドは別途起動済みである必要があります．新規環境では `make up` を利用してください．
+
+
+### TLS証明書と接続エラー（v0.8.3以降）
+
+標準ではDockerホストの `/etc/ssl/certs/ca-certificates.crt` をAPIコンテナの同じパスに読み取り専用でマウントし，`SSL_CERT_FILE` を設定します．ASR・LLMの両方で使用します．Ubuntu・Linux Mint・Debianでは通常追加設定不要です．別のCAバンドルを利用する場合のみ，`.env` でホスト上の絶対パスを指定してください．
+
+```dotenv
+MOTION_CA_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+```
+
+ファイルは公開CAと必要な独自CAを含むPEM形式のバンドルで，コンテナのUID 1000から読み取り可能である必要があります．存在しないパスは自動作成されません．音声機能を無効にした場合もAPIコンテナの起動にはこのファイルが必要です．Dockerがリモートホストで動く場合はそのホスト上のパスです．証明書の更新・パス変更後は `make up-api` または `docker compose up -d --no-deps --force-recreate motion-api` を実行してください．手動で追加済みのマウントと環境変数は重複させないでください．
+
+接続エラーが発生した場合は次のログを確認してください．
+
+```bash
+docker compose logs --tail=100 motion-api
+```
+
+ログにはASR/LLMの段階，例外の種類，TLS証明書検証コード，DNS/OSエラー番号，HTTPステータスなどを記録します．APIキー，生の例外メッセージ，音声，認識文，レスポンス本文は記録しません．例えば `SSLCertVerificationError -> certificate_verify_code=20` は発行元証明書を確認できなかったことを示します．ブラウザへのエラー応答は従来どおり簡潔に保ちます．TLS設定自体が不正な場合は503を返します．
 
 
 WebUIではAPI接続後にマイク入力または音声ファイルを選ぶと，認識結果と英語プロンプトが表示され，生成・再生が行われます．マイク入力はHTTPSまたはlocalhostで，ブラウザのRMS閾値による単発の発声検出を行います．Pre-roll 1000 ms，Post-roll 200 ms，無音600 ms，最大発声30秒です．Silero VADではありません．音声ファイル入力はブラウザのマイク許可不要です．

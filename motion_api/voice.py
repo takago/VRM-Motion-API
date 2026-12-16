@@ -1,6 +1,9 @@
 """Voice commands for the unified gateway; ASR/LLM only, reuse generate()."""
 import base64
 import binascii
+import logging
+import os
+import socket
 import ssl
 from pathlib import Path
 from typing import Literal
@@ -10,6 +13,31 @@ from fastapi import APIRouter, Form, HTTPException, UploadFile
 from voice_to_vrma import VoiceToVRMA
 from voice_to_vrma.config import ASR, LLM, Motion, Config
 from .voice_env import read_voice_env
+
+logger = logging.getLogger("uvicorn.error")
+
+
+def log_upstream_error(stage, exc):
+    """Log diagnostic types/codes, never raw URLs, credentials or request bodies."""
+    details = []
+    seen = set()
+    current = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        details.append(type(current).__name__)
+        if isinstance(current, ssl.SSLCertVerificationError):
+            details.append(f"certificate_verify_code={getattr(current, "verify_code", "unknown")}")
+        elif isinstance(current, ssl.SSLError):
+            details.append("TLS error")
+        elif isinstance(current, socket.gaierror):
+            details.append(f"DNS errno={current.errno}")
+        elif isinstance(current, OSError) and current.errno is not None:
+            details.append(f"errno={current.errno}")
+        current = current.__cause__ or current.__context__
+    if isinstance(exc, httpx.HTTPStatusError):
+        details.append(f"HTTP {exc.response.status_code}")
+    logger.warning("Voice-to-VRMA %s: %s", stage, " -> ".join(details))
+
 
 AUDIO_LIMIT = 16 * 1024**2
 AUDIO_SUFFIXES = {'.wav', '.mp3', '.flac', '.ogg', '.opus', '.webm', '.m4a', '.mp4', '.mpeg', '.mpga'}
@@ -47,15 +75,23 @@ async def plan_bytes(data, filename, duration):
         if event.type == 'llm.started':
             stage = 'LLM'
     try:
-        async with httpx.AsyncClient(verify=ssl.create_default_context(), follow_redirects=False, trust_env=False) as client:
+        context = ssl.create_default_context(cafile=os.environ.get("SSL_CERT_FILE") or None)
+    except (OSError, ValueError) as exc:
+        log_upstream_error('TLS configuration', exc)
+        raise HTTPException(503, 'Voice-to-VRMA TLS configuration failed') from None
+    try:
+        async with httpx.AsyncClient(verify=context, follow_redirects=False, trust_env=False) as client:
             pipeline = VoiceToVRMA(config, client=client)
             return await pipeline.prepare(data, filename=name, duration=duration, on_event=progress)
-    except httpx.TimeoutException:
+    except httpx.TimeoutException as exc:
+        log_upstream_error(stage, exc)
         raise HTTPException(504, f'{stage} timed out') from None
     except httpx.HTTPStatusError as exc:
+        log_upstream_error(stage, exc)
         code = exc.response.status_code
         raise HTTPException(502 if code != 429 else 429, f'{stage} rejected request (HTTP {code})') from None
-    except httpx.HTTPError:
+    except httpx.HTTPError as exc:
+        log_upstream_error(stage, exc)
         raise HTTPException(502, f'{stage} connection failed') from None
     except (ValueError, KeyError, IndexError, TypeError, AttributeError):
         raise HTTPException(422 if duration is not None and not 0 < duration <= 60 else 502, f'{stage} returned an invalid motion plan or audio response') from None
