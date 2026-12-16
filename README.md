@@ -1,8 +1,14 @@
 # VRM-Motion-API
 
-**VRMAの生成・認識・モーションキャプチャを，ひとつのAPIとWebUIで．**
+**VRMキャラクターに身体表現能力を与えるオープンソースのモーションエンジン．**
 
-VRMキャラクターを文章や音声指示で動かしたり，カメラに映る人物の動きを再現したり，VRMAの動作を自然言語で説明したりできます．Dockerで起動し，付属のMotion Studioですぐに試せます．
+VRM-Motion-APIは，自律型AIキャラクターシステム [FusionVRM](https://github.com/takago/FusionVRM) を支えるモーションエンジンです．
+
+新しいモーションを次々と生成しながら，VRMキャラクターをエンドレスに動かし続けることができます．文章・音声指示による動作生成，映像からのリアルタイムモーションキャプチャ，VRMAの動作認識にも対応しています．
+
+FusionVRMに限らず，ゲーム，Unity，Webアプリケーション，AIエージェントなどから利用できる汎用モーション処理基盤です．
+
+REST API・MCP・リアルタイムストリーミングに対応し，Dockerで簡単に導入できます．付属のMotion Studioですぐに各機能を体験できます．
 
 [English](README.en.md) · [Release](https://github.com/takago/VRM-Motion-API/releases) · [詳しい使い方](#ドキュメント)
 

@@ -1,8 +1,14 @@
 # VRM-Motion-API
 
-**One API and web interface for VRMA generation, recognition and motion capture.**
+**An open-source motion engine bringing expressive body movements to VRM avatars.**
 
-Generate VRM animations from text or spoken commands, capture human motion from a camera or video stream, and describe VRMA animations in natural language.
+VRM-Motion-API is the motion engine powering [FusionVRM](https://github.com/takago/FusionVRM), an autonomous AI character system.
+
+It enables endless motion generation, keeping avatars moving by continuously generating new animations. It also supports text-to-motion, voice-to-motion, real-time video motion capture, and motion-to-text.
+
+Designed as a general-purpose motion engine, it can be integrated into games, Unity, web applications, and AI agents beyond FusionVRM.
+
+With REST API, MCP, real-time streaming, and Docker support, you can quickly get started and explore its capabilities using the included Motion Studio.
 
 [日本語](README.md) · [Releases](https://github.com/takago/VRM-Motion-API/releases)
 
