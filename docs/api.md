@@ -26,7 +26,7 @@ curl -fsS -H "Authorization: Bearer $KEY" "$BASE/v1/models"
 ```mermaid
 sequenceDiagram
     participant C as クライアント
-    participant A as VRM-Motion-API
+    participant A as VRM-Motion-Engine
     participant G as text-to-vrma
     participant R as vrma-to-text
     C->>A: POST /v1/motions/generations

@@ -2,7 +2,7 @@
 
 [READMEに戻る](README.md) · [導入と設定](docs/setup.md)
 
-VRM-Motion-API の Capture バックエンドは `backends/video-to-vrma` の
+VRM-Motion-Engine の Capture バックエンドは `backends/video-to-vrma` の
 v0.1.3 を利用します．Git サブモジュールとして管理し，別コンテナで稼働します．
 既存の generation / recognition / voice 機能は従来どおりです．
 
@@ -30,8 +30,9 @@ git add backends/video-to-vrma
 
 ## 設定
 
-既存の `.env` は維持します．`.env.example` の Capture 設定を参照し，
-以下の項目を `.env` に追加または変更してください．重複行は作らないでください．
+新規環境では以下の値が既定値であり，編集は不要です．既存の `.env` は維持されます．
+旧版で `VIDEO_TO_VRMA_URL=` が空欄の場合は，キャプチャを使用するときだけ下記のURLを設定してください．
+GPUやSRT受信先を変更する場合は `.env` を編集してください．重複行は作らないでください．
 
 ```dotenv
 VIDEO_TO_VRMA_URL=http://video-to-vrma:28004

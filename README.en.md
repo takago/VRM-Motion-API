@@ -39,14 +39,9 @@ Requirements: Linux x86_64, Git, Make, OpenSSL, Python 3, Docker Engine and Dock
 git clone --recurse-submodules https://github.com/takago/VRM-Motion-Engine.git
 cd VRM-Motion-Engine
 make init
-nano .env
 ```
 
-`make init` creates `.env` with a generated API key and creates the model directory. To enable capture, edit the existing line in `.env`:
-
-```dotenv
-VIDEO_TO_VRMA_URL=http://video-to-vrma:28004
-```
+`make init` creates `.env` with a generated API key and creates the model directory. No configuration edits are needed for the default GPU 0 setup, including capture.
 
 ```bash
 make config
@@ -65,7 +60,7 @@ Generation and capture use GPU 0 by default; recognition uses the CPU. The first
 | Generation, recognition and capture | `make up-all` |
 | All three, recognition on GPU | `make up-all GPU=1` |
 
-Leave `VIDEO_TO_VRMA_URL=` empty when capture is not used. To disable unused generation/recognition backends in status checks, set their URL variables to empty as well. See [setup](docs/setup.md) for GPU selection and external servers (Japanese).
+Start only the backends you need. To mark an unused backend as disabled in status checks, explicitly set its URL variable to an empty value (for example, `VIDEO_TO_VRMA_URL=`). See [setup](docs/setup.md) for GPU selection and external servers (Japanese).
 
 ## Try Motion Studio
 

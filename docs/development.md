@@ -8,7 +8,7 @@ APIはCPUで動作します．4バックエンドをGitサブモジュールで�
 
 ```mermaid
 flowchart TB
-    client["VRMアプリ / Unity / Web / MCP"] --> api["VRM-Motion-API :28003"]
+    client["VRMアプリ / Unity / Web / MCP"] --> api["VRM-Motion-Engine :28003"]
     subgraph stack["Docker Compose"]
       api --> gen["text-to-vrma :8787 / GPU"]
       api --> rec["vrma-to-text :28002 / CPU or GPU"]

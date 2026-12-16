@@ -7,10 +7,11 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
+from .transport import (MAX_CONTROL_RESPONSE, UpstreamStream, close_response,
+                        read_limited, relay_pair, ResponseTooLarge)
 
 PREFIX = '/v1/motions/captures'
 CAMERA_PATH = re.compile(PREFIX + r'/[0-9a-f]{32}/camera')
@@ -83,12 +84,11 @@ class CaptureBackend:
             raise HTTPException(503, 'Capture backend unavailable') from e
         if not r.is_success:
             try:
-                await r.aread()
-                detail = r.json().get('detail')
+                detail = json.loads(await read_limited(r, MAX_CONTROL_RESPONSE)).get('detail')
             except (ValueError, httpx.HTTPError, AttributeError):
                 detail = None
             finally:
-                await r.aclose()
+                await close_response(r)
             code = r.status_code if r.status_code in (400,404,409,413,415,422,429,503,504) else 502
             raise HTTPException(code, detail if isinstance(detail,str) else 'Capture backend rejected request')
         return r
@@ -96,27 +96,23 @@ class CaptureBackend:
     async def json(self, method, suffix='', payload=None, timeout=None):
         r = await self.request(method, suffix, payload, timeout)
         try:
-            await r.aread()
-            data = r.json()
+            data = json.loads(await read_limited(r, MAX_CONTROL_RESPONSE))
             if data is not None and not isinstance(data, dict):
                 raise ValueError('Expected object')
             return data
         except (ValueError,httpx.HTTPError) as e:
             raise HTTPException(502, 'Invalid capture backend response') from e
         finally:
-            await r.aclose()
+            await close_response(r)
 
     async def file(self, id, limit):
         r = await self.request('GET', '/' + capture_id(id) + '/file')
         try:
-            data = bytearray()
-            async for piece in r.aiter_bytes():
-                data.extend(piece)
-                if len(data) > limit:
-                    raise HTTPException(413, 'VRMA exceeds storage limit')
-            return bytes(data)
+            return await read_limited(r, limit)
+        except ResponseTooLarge as exc:
+            raise HTTPException(413, 'VRMA exceeds storage limit') from exc
         finally:
-            await r.aclose()
+            await close_response(r)
 
 
 def create_capture_router():
@@ -158,11 +154,11 @@ def create_capture_router():
                 async for piece in r.aiter_bytes():
                     yield piece
             finally:
-                await r.aclose()
+                await close_response(r)
         headers = {'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'}
         if kind == 'file':
             headers['Content-Disposition'] = 'attachment; filename="capture.vrma"'
-        return StreamingResponse(body(), media_type=media, headers=headers)
+        return UpstreamStream(r, body(), media_type=media, headers=headers)
 
     @router.get('/{id}/preview')
     async def preview(id: str, request: Request):
@@ -212,13 +208,7 @@ def create_capture_router():
                             raise ValueError('Invalid camera response')
                         await ws.send_text(message)
                     await ws.close(1000)
-                tasks = [asyncio.create_task(upload()),asyncio.create_task(download())]
-                try:
-                    done,_ = await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
-                    for task in done: task.result()
-                finally:
-                    for task in tasks: task.cancel()
-                    await asyncio.gather(*tasks,return_exceptions=True)
+                await relay_pair(upload, download)
         except WebSocketDisconnect:
             return
         except (ValueError,TypeError,KeyError,TimeoutError,OSError,WebSocketException,HTTPException,RuntimeError):

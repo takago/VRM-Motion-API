@@ -30,7 +30,7 @@ make init
 ```
 
 `make update` は現在のブランチをfast-forwardで更新し，固定されたサブモジュールを取得します．タグにdetached checkoutしている場合は，更新するブランチに切り替えてください．`make init` は既存の `.env` を上書きしません．
-キャプチャを追加する場合は `.env` に `VIDEO_TO_VRMA_URL=http://video-to-vrma:28004` を設定します．既存の単体版が同じUDPポートを使っている場合は停止するかポートを変更してください．
+新規環境ではキャプチャのURLは設定済みです．既存の `.env` に `VIDEO_TO_VRMA_URL=` と明示的に空欄が設定されている場合のみ，キャプチャを追加するときに `VIDEO_TO_VRMA_URL=http://video-to-vrma:28004` に変更してください．未記載の場合はComposeの既定値が使われます．既存の単体版が同じUDPポートを使っている場合は停止するかポートを変更してください．
 
 ```bash
 make config

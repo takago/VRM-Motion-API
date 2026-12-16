@@ -1,13 +1,12 @@
 """Unified VRMA gateway. Backends retain ownership of model inference."""
 
 import asyncio
-import hmac
 import json
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 
 import httpx
 from fastapi import (
@@ -19,116 +18,20 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
-from starlette.datastructures import Headers
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
 from . import __version__
 from .mcp_api import MotionStore, build_server
-from .capture import CaptureBackend, CAMERA_PATH, camera_origin_ok, create_capture_router
-
-LIMIT = 16 * 1024**2
-MODELS = {"mg-motionllm-m2t": "m2t", "mg-motionllm-m2dt": "m2dt"}
-GEN = "generation"
-REC = "recognition"
-
-
-def error(status, message, headers=None):
-    return JSONResponse(
-        {
-            "error": {
-                "message": message,
-                "type": "invalid_request_error" if status < 500 else "backend_error",
-                "code": status,
-            }
-        },
-        status,
-        headers=headers,
-    )
-
-
-class Access:
-    def __init__(self, app):
-        self.app = app
-
-    async def __call__(self, scope, receive, send):
-        if scope["type"] not in ("http", "websocket"):
-            return await self.app(scope, receive, send)
-        headers = Headers(scope=scope)
-        ws = scope["type"] == "websocket"
-        if (
-            not ws
-            and scope["method"] in ("GET", "HEAD")
-            and (scope["path"] == "/" or scope["path"].startswith("/ui/"))
-        ):
-
-            async def secure(message):
-                if message["type"] == "http.response.start":
-                    message["headers"].extend(
-                        [
-                            (
-                                b"content-security-policy",
-                                b"default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
-                            ),
-                            (b"x-content-type-options", b"nosniff"),
-                            (b"cache-control", b"no-cache"),
-                        ]
-                    )
-                await send(message)
-
-            return await self.app(scope, receive, secure)
-        # Browser camera WebSocket authenticates its first message; other WS routes remain header-only.
-        if ws and CAMERA_PATH.fullmatch(scope["path"]):
-            if not camera_origin_ok(headers):
-                return await send({"type": "websocket.close", "code": 1008})
-            return await self.app(scope, receive, send)
-        if scope["path"] != "/livez":
-            expected = scope["app"].state.auth
-            bearer = hmac.compare_digest(
-                headers.get("authorization", "").encode(), expected
-            )
-            if not bearer and (
-                ws or not scope["app"].state.store.authorized_download(scope)
-            ):
-                if ws:
-                    return await send({"type": "websocket.close", "code": 1008})
-                return await error(
-                    401, "Invalid API key", {"WWW-Authenticate": "Bearer"}
-                )(scope, receive, send)
-        if ws:
-            if "origin" in headers:
-                return await send({"type": "websocket.close", "code": 1008})
-            return await self.app(scope, receive, send)
-        length = headers.get("content-length", "0")
-        maximum = (
-            LIMIT + 65536
-            if scope["path"] in ("/v1/motions/descriptions", "/v1/motions/files", "/v1/motions/voice", "/v1/motions/voice/prepare")
-            else 2 * 1024**2
-        )
-        if not length.isdecimal() or len(length) > 12 or int(length) > maximum:
-            return await error(413, "Request too large")(scope, receive, send)
-        total = 0
-
-        async def bounded():
-            nonlocal total
-            msg = await receive()
-            total += len(msg.get("body", b""))
-            if total > maximum:
-                raise HTTPException(413, "Request too large")
-            return msg
-
-        if scope["path"] in ("/mcp", "/mcp/"):
-            if "origin" in headers:
-                return await error(403, "Browser origin not allowed")(
-                    scope, receive, send
-                )
-            return await scope["app"].state.mcp(
-                {**scope, "path": "/mcp"}, receive, send
-            )
-        await self.app(scope, bounded, send)
+from .capture import CaptureBackend, create_capture_router
+from .access import Access, error
+from .backend import Backend
+from .protocol import LIMIT, MODELS, GEN, REC
+from .transport import (UpstreamStream, close_response, lines_limited,
+                        read_limited, relay_pair)
 
 
 class Generate(BaseModel):
@@ -146,66 +49,6 @@ class Generate(BaseModel):
     initialPose: dict | None = None
     targetPose: dict | None = None
     waypoints: list[dict] | None = None
-
-
-class Backend:
-    def __init__(self, env, default, token, client):
-        self.url = os.getenv(env, default).strip().rstrip("/")
-        parts = urlsplit(self.url)
-        if self.url and (
-            parts.scheme not in ("http", "https")
-            or not parts.hostname
-            or parts.username
-            or parts.fragment
-            or parts.query
-        ):
-            raise ValueError(f"Invalid {env}")
-        key = os.getenv(token, "").strip()
-        self.headers = {"Authorization": "Bearer " + key} if key else {}
-        self.client = client
-
-    async def probe(self):
-        if not self.url:
-            return {"status": "disabled", "models": []}
-        try:
-            r = await self.client.get(
-                self.url + "/health", headers=self.headers, timeout=3
-            )
-            r.raise_for_status()
-            info = r.json()
-            if info.get("status") != "ok":
-                raise ValueError()
-            if "engines" in info:
-                names = ["ardy"] if "ardy" in info["engines"] else []
-            else:
-                names = [m for m, k in MODELS.items() if k in info["models"]]
-            return {"status": "ok" if names else "unavailable", "models": names}
-        except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
-            return {"status": "unavailable", "models": []}
-
-    async def post(self, path, **kwargs):
-        if not self.url:
-            raise HTTPException(503, "Backend disabled")
-        req = self.client.build_request(
-            "POST", self.url + path, headers=self.headers, **kwargs
-        )
-        try:
-            r = await self.client.send(req, stream=True)
-        except httpx.TimeoutException as exc:
-            raise HTTPException(504, "Backend timeout") from exc
-        except httpx.HTTPError as exc:
-            raise HTTPException(503, "Backend unavailable") from exc
-        if not r.is_success:
-            await r.aclose()
-            if r.status_code in (400, 409, 413, 415, 422, 429, 503, 504):
-                raise HTTPException(
-                    r.status_code,
-                    "Backend busy"
-                    if r.status_code == 429
-                    else "Backend rejected request or unavailable",
-                )
-            raise HTTPException(502, "Backend request failed")
-        return r
 
 
 @asynccontextmanager
@@ -246,7 +89,7 @@ async def lifespan(app):
 
 
 app = FastAPI(
-    title="VRM-Motion-API",
+    title="VRM-Motion-Engine",
     version=__version__,
     lifespan=lifespan,
     docs_url=None,
@@ -274,8 +117,9 @@ async def live():
 @app.get("/health")
 async def health():
     backends = app.state.backends
-    results = await asyncio.gather(*(b.probe() for b in backends.values()))
-    capture = await app.state.capture.probe()
+    *results, capture = await asyncio.gather(
+        *(b.probe() for b in backends.values()), app.state.capture.probe()
+    )
     states = [r["status"] for r in results] + [capture["status"]]
     status = (
         "unavailable"
@@ -310,7 +154,7 @@ def sse(obj):
 
 async def events(upstream, generation):
     try:
-        async for line in upstream.aiter_lines():
+        async for line in lines_limited(upstream):
             if not line.strip():
                 continue
             if not generation:
@@ -333,7 +177,7 @@ async def events(upstream, generation):
     except (httpx.HTTPError, ValueError, AttributeError):
         pass
     finally:
-        await upstream.aclose()
+        await close_response(upstream)
     yield sse(
         {
             "type": "error",
@@ -344,13 +188,13 @@ async def events(upstream, generation):
 
 async def relay(upstream, stream, generation, binary=False):
     if stream:
-        return StreamingResponse(
-            events(upstream, generation),
+        return UpstreamStream(
+            upstream, events(upstream, generation),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
     try:
-        data = await upstream.aread()
+        data = await read_limited(upstream)
         if binary:
             if not data.startswith(b"glTF"):
                 raise ValueError()
@@ -359,7 +203,7 @@ async def relay(upstream, stream, generation, binary=False):
                 media_type="model/gltf-binary",
                 headers={"Content-Disposition": 'attachment; filename="motion.vrma"'},
             )
-        result = upstream.json()
+        result = json.loads(data)
         if not isinstance(result, dict):
             raise ValueError()
         if not generation:
@@ -370,7 +214,7 @@ async def relay(upstream, stream, generation, binary=False):
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
         raise HTTPException(502, "Invalid backend response") from exc
     finally:
-        await upstream.aclose()
+        await close_response(upstream)
 
 
 @app.post("/v1/motions/generations")
@@ -494,20 +338,15 @@ async def realtime(
                     await ws.send_text(message)
                 await ws.close(1000)
 
-            tasks = [asyncio.create_task(upload()), asyncio.create_task(download())]
-            try:
-                done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-                for task in done:
-                    task.result()
-            finally:
-                for task in tasks:
-                    task.cancel()
-                await asyncio.gather(*tasks, return_exceptions=True)
+            await relay_pair(upload, download)
     except WebSocketDisconnect:
         return
-    except (OSError, WebSocketException, TimeoutError):
-        await ws.send_json({"type": "error", "detail": "Recognition connection failed"})
-        await ws.close(1011)
+    except (OSError, WebSocketException, TimeoutError, RuntimeError):
+        try:
+            await ws.send_json({"type": "error", "detail": "Recognition connection failed"})
+            await ws.close(1011)
+        except (RuntimeError, WebSocketDisconnect, OSError):
+            pass
 
 
 UI = Path(__file__).with_name("ui")

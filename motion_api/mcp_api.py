@@ -91,7 +91,7 @@ class MotionStore:
 def build_server(store, health, generate, recognize, request_type, capture=None):
     # The gateway authenticates every request and rejects browser Origins.
     server = FastMCP(
-        "VRM-Motion-API",
+        "VRM-Motion-Engine",
         host="0.0.0.0",
         log_level="WARNING",
         max_request_body_size=2 * 1024**2,
