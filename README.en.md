@@ -1,8 +1,8 @@
-# VRM-Motion-API
+# VRM-Motion-Engine
 
 **An open-source motion engine bringing expressive body movements to VRM avatars.**
 
-VRM-Motion-API is the motion engine powering [FusionVRM](https://github.com/takago/FusionVRM), an autonomous AI character system.
+VRM-Motion-Engine is the motion engine powering [FusionVRM](https://github.com/takago/FusionVRM), an autonomous AI character system.
 
 It enables endless motion generation, keeping avatars moving by continuously generating new animations. It also supports text-to-motion, voice-to-motion, real-time video motion capture, and motion-to-text.
 
@@ -10,7 +10,7 @@ Designed as a general-purpose motion engine, it can be integrated into games, Un
 
 With REST API, MCP, real-time streaming, and Docker support, you can quickly get started and explore its capabilities using the included Motion Studio.
 
-[日本語](README.md) · [Releases](https://github.com/takago/VRM-Motion-API/releases)
+[日本語](README.md) · [Releases](https://github.com/takago/VRM-Motion-Engine/releases)
 
 | Task | Backend |
 |---|---|
@@ -23,7 +23,7 @@ With REST API, MCP, real-time streaming, and Docker support, you can quickly get
 
 Keep VRM avatars moving indefinitely by continuously generating new motions while playing the current animation.
 
-Unlike looping prerecorded animations, VRM-Motion-API enables an ongoing sequence of newly generated motions, making it suitable for autonomous AI characters, interactive avatars, and games.
+Unlike looping prerecorded animations, VRM-Motion-Engine enables an ongoing sequence of newly generated motions, making it suitable for autonomous AI characters, interactive avatars, and games.
 
 Try this feature directly in the included Motion Studio using its automatic continuous generation mode.
 
@@ -32,8 +32,8 @@ Try this feature directly in the included Motion Studio using its automatic cont
 Requirements: Linux x86_64, Git, Make, OpenSSL, Python 3, Docker Engine and Docker Compose v2.30+. Generation and capture require an NVIDIA GPU, compatible driver and [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html). Recognition supports CPU execution.
 
 ```bash
-git clone --recurse-submodules https://github.com/takago/VRM-Motion-API.git
-cd VRM-Motion-API
+git clone --recurse-submodules https://github.com/takago/VRM-Motion-Engine.git
+cd VRM-Motion-Engine
 make init
 nano .env
 ```

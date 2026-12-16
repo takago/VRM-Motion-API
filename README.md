@@ -1,8 +1,8 @@
-# VRM-Motion-API
+# VRM-Motion-Engine
 
 **VRMキャラクターに身体表現能力を与えるオープンソースのモーションエンジン．**
 
-VRM-Motion-APIは，自律型AIキャラクターシステム [FusionVRM](https://github.com/takago/FusionVRM) を支えるモーションエンジンです．
+VRM-Motion-Engineは，自律型AIキャラクターシステム [FusionVRM](https://github.com/takago/FusionVRM) を支えるモーションエンジンです．
 
 新しいモーションを次々と生成しながら，VRMキャラクターをエンドレスに動かし続けることができます．文章・音声指示による動作生成，映像からのリアルタイムモーションキャプチャ，VRMAの動作認識にも対応しています．
 
@@ -10,7 +10,7 @@ FusionVRMに限らず，ゲーム，Unity，Webアプリケーション，AIエ�
 
 REST API・MCP・リアルタイムストリーミングに対応し，Dockerで簡単に導入できます．付属のMotion Studioですぐに各機能を体験できます．
 
-[English](README.en.md) · [Release](https://github.com/takago/VRM-Motion-API/releases) · [詳しい使い方](#ドキュメント)
+[English](README.en.md) · [Release](https://github.com/takago/VRM-Motion-Engine/releases) · [詳しい使い方](#ドキュメント)
 
 | 機能 | バックエンド |
 |---|---|
@@ -21,7 +21,7 @@ REST API・MCP・リアルタイムストリーミングに対応し，Dockerで
 
 ## エンドレスなモーション生成
 
-VRM-Motion-APIは，モーションを次々と生成しながら，VRMキャラクターをエンドレスに動かし続けることができます．
+VRM-Motion-Engineは，モーションを次々と生成しながら，VRMキャラクターをエンドレスに動かし続けることができます．
 
 既存のアニメーションの繰り返し再生ではなく，再生と並行して新しいモーションを生成します．自律型AIキャラクターや対話型アバター，ゲームなどへの応用が可能です．
 
@@ -40,8 +40,8 @@ VRM-Motion-APIは，モーションを次々と生成しながら，VRMキャラ
 ### 2. ダウンロードと設定
 
 ```bash
-git clone --recurse-submodules https://github.com/takago/VRM-Motion-API.git
-cd VRM-Motion-API
+git clone --recurse-submodules https://github.com/takago/VRM-Motion-Engine.git
+cd VRM-Motion-Engine
 make init
 ```
 
