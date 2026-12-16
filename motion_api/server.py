@@ -99,7 +99,7 @@ class Access:
         length = headers.get("content-length", "0")
         maximum = (
             LIMIT + 65536
-            if scope["path"] in ("/v1/motions/descriptions", "/v1/motions/files")
+            if scope["path"] in ("/v1/motions/descriptions", "/v1/motions/files", "/v1/motions/voice", "/v1/motions/voice/prepare")
             else 2 * 1024**2
         )
         if not length.isdecimal() or len(length) > 12 or int(length) > maximum:
@@ -378,6 +378,10 @@ async def generate(body: Generate):
     r = await app.state.backends[GEN].post("/v1/motions", json=payload)
     return await relay(r, body.stream, True, body.response_format == "vrma")
 
+
+from .voice import create_voice_router
+
+app.include_router(create_voice_router(generate, Generate))
 
 @app.post("/v1/motions/descriptions")
 async def describe(

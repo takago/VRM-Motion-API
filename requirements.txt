@@ -5,3 +5,4 @@ httpx>=0.28,<1
 websockets>=15,<17
 python-multipart>=0.0.20,<1
 mcp>=1.29,<2
+PyYAML>=6,<7

@@ -1,0 +1,103 @@
+"""Voice commands for the unified gateway; ASR/LLM only, reuse generate()."""
+import base64
+import binascii
+import ssl
+from pathlib import Path
+from typing import Literal
+
+import httpx
+from fastapi import APIRouter, Form, HTTPException, UploadFile
+from voice_to_vrma import VoiceToVRMA
+from voice_to_vrma.config import ASR, LLM, Motion, Config
+from .voice_env import read_voice_env
+
+AUDIO_LIMIT = 16 * 1024**2
+AUDIO_SUFFIXES = {'.wav', '.mp3', '.flac', '.ogg', '.opus', '.webm', '.m4a', '.mp4', '.mpeg', '.mpga'}
+
+
+def load_voice_config():
+    try:
+        settings = read_voice_env()
+        if settings is None:
+            raise HTTPException(503, 'Voice-to-VRMA is disabled')
+        return Config(asr=ASR(**settings['asr']), llm=LLM(**settings['llm']),
+                      motion=Motion(**settings['motion']))
+    except (ValueError, TypeError, KeyError, AttributeError):
+        raise HTTPException(503, 'Invalid Voice-to-VRMA configuration') from None
+
+
+async def plan_audio(file, duration):
+    data = await file.read(AUDIO_LIMIT + 1)
+    return await plan_bytes(data, file.filename, duration)
+
+
+async def plan_bytes(data, filename, duration):
+    config = load_voice_config()
+    name = Path(filename or '').name
+    if Path(name).suffix.lower() not in AUDIO_SUFFIXES:
+        raise HTTPException(415, 'Unsupported audio file extension')
+    limit = min(AUDIO_LIMIT, config.audio.max_file_mb * 1024**2)
+    if not data:
+        raise HTTPException(422, 'Empty audio file')
+    if len(data) > limit:
+        raise HTTPException(413, 'Audio file too large')
+    stage = 'ASR'
+    def progress(event):
+        nonlocal stage
+        if event.type == 'llm.started':
+            stage = 'LLM'
+    try:
+        async with httpx.AsyncClient(verify=ssl.create_default_context(), follow_redirects=False, trust_env=False) as client:
+            pipeline = VoiceToVRMA(config, client=client)
+            return await pipeline.prepare(data, filename=name, duration=duration, on_event=progress)
+    except httpx.TimeoutException:
+        raise HTTPException(504, f'{stage} timed out') from None
+    except httpx.HTTPStatusError as exc:
+        code = exc.response.status_code
+        raise HTTPException(502 if code != 429 else 429, f'{stage} rejected request (HTTP {code})') from None
+    except httpx.HTTPError:
+        raise HTTPException(502, f'{stage} connection failed') from None
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+        raise HTTPException(422 if duration is not None and not 0 < duration <= 60 else 502, f'{stage} returned an invalid motion plan or audio response') from None
+
+
+def create_voice_router(generate, Generate):
+    router = APIRouter()
+    @router.get('/v1/motions/voice/status')
+    async def voice_status():
+        try:
+            load_voice_config()
+        except HTTPException:
+            return {'configured': False}
+        return {'configured': True}
+
+    @router.post('/v1/motions/voice/prepare')
+    async def prepare(file: UploadFile, duration: float | None = Form(None, gt=0, le=60)):
+        plan = await plan_audio(file, duration)
+        return {'transcript': plan.transcript, 'prompt': plan.prompt, 'duration': plan.duration,
+                'is_motion': plan.is_motion, 'timings': plan.timings}
+
+    @router.post('/v1/motions/voice')
+    async def voice(file: UploadFile, duration: float | None = Form(None, gt=0, le=60),
+                    model: Literal['ardy'] = Form('ardy'), steps: int = Form(4, ge=1, le=10),
+                    stream: bool = Form(False), response_format: Literal['vrma', 'json'] = Form('vrma'),
+                    seed: int | None = Form(None, ge=0, le=4294967295)):
+        plan = await plan_audio(file, duration)
+        if not plan.is_motion:
+            raise HTTPException(422, 'No motion command detected')
+        return await generate(Generate(model=model, input=plan.prompt, duration=plan.duration,
+            steps=steps, stream=stream, response_format=response_format, seed=seed))
+    return router
+
+
+async def plan_base64(audio_base64, filename, duration=None):
+    # MCP requests have a smaller overall JSON body limit than multipart REST.
+    if len(audio_base64) > 1398104:
+        raise HTTPException(413, 'MCP audio exceeds 1 MiB; use REST for larger files')
+    try:
+        audio = base64.b64decode(audio_base64, validate=True)
+    except (ValueError, binascii.Error):
+        raise HTTPException(422, 'Invalid base64 audio') from None
+    if len(audio) > 1024**2:
+        raise HTTPException(413, 'MCP audio exceeds 1 MiB')
+    return await plan_bytes(audio, filename, duration)

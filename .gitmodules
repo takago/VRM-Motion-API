@@ -4,3 +4,6 @@
 [submodule "backends/vrma-to-text"]
 	path = backends/vrma-to-text
 	url = https://github.com/takago/vrma-to-text.git
+[submodule "backends/voice-to-vrma"]
+	path = backends/voice-to-vrma
+	url = https://github.com/takago/voice-to-vrma.git

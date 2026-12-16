@@ -117,6 +117,25 @@ def build_server(store, health, generate, recognize, request_type):
         return store.save(result.body)
 
     @server.tool()
+    async def generate_motion_from_voice(
+        audio_base64: Annotated[str, Field(min_length=1, max_length=1398104)],
+        filename: str = "input.wav",
+        duration: Annotated[float, Field(gt=0, le=60)] | None = None,
+        steps: Annotated[int, Field(ge=1, le=10)] = 4,
+        seed: Annotated[int, Field(ge=0, le=4294967295)] | None = None,
+    ) -> dict[str, object]:
+        """Generate VRMA from a spoken motion command encoded as base64 audio (max 1 MiB). Returns transcript, English prompt and temporary signed download URL. Use REST /v1/motions/voice for larger files. Does not play the motion."""
+        from .voice import plan_base64
+
+        plan = await plan_base64(audio_base64, filename, duration)
+        if not plan.is_motion:
+            return {"is_motion": False, "transcript": plan.transcript}
+        body = request_type(input=plan.prompt, duration=plan.duration, steps=steps, seed=seed)
+        result = await generate(body)
+        return {**store.save(result.body), "is_motion": True,
+                "transcript": plan.transcript, "prompt": plan.prompt, "duration": plan.duration}
+
+    @server.tool()
     async def describe_motion(
         motion_id: str, detailed: bool = False
     ) -> dict[str, object]:

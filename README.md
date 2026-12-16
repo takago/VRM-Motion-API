@@ -1,6 +1,6 @@
 # VRM-Motion-API
 
-文章からVRMアニメーション（VRMA）を生成し，その動きを英文で説明できます．ブラウザの **Motion Studio** にはアバター「Milo」と手振りのサンプルが付属します．
+文章や音声指示からVRMアニメーション（VRMA）を生成し，その動きを英文で説明できます．ブラウザの **Motion Studio** にはアバター「Milo」と手振りのサンプルが付属します．
 
 [クイックスタート](#クイックスタート) · [おまかせ連続](#おまかせ連続) · [起動と停止](#起動と停止) · [困ったとき](#困ったとき) · [認識モデルの切り替え](#認識モデルの切り替え) · [RESTとストリーミング](#restとストリーミング) · [MCP](#mcpサーバー) · [システム構成](#システム構成)
 
@@ -87,7 +87,7 @@ docker compose --profile recognition logs --tail=80 vrma-to-text
 
 生成と認識でそれぞれ1台のGPUを選べます．生成コンテナには指定したGPUだけを公開します．さらに，text-to-vrma側でもLLM2Vecが推論時にロード先のデバイスを使い続けるようにしています．
 
-v0.7.1からの更新では，`make update` でサブモジュールを更新し，従来の構成に合わせて `make up` または `make up GPU=1` で再ビルドしてください．保存済みのモデルはそのまま利用できます．
+v0.7系からの更新では，`make update` でサブモジュールを更新し，従来の構成に合わせて `make up` または `make up GPU=1` で再ビルドしてください．保存済みのモデルはそのまま利用できます．
 
 ```bash
 nvidia-smi --query-gpu=index,name,memory.total,uuid --format=csv
@@ -255,7 +255,7 @@ flowchart TD
 
 ## MCPサーバー
 
-MCPクライアントから生成・認識を呼び出せます．接続方式は **Streamable HTTP**，URLは `http://127.0.0.1:28003/mcp`，HTTPヘッダーは `Authorization: Bearer <MOTION_API_KEYの値>` です．同じホスト上のクライアントを想定しています．別コンテナから接続する場合は到達可能なホスト名を指定してください．APIキーはクライアントの認証設定にのみ登録してください．Originヘッダー付きのブラウザからの直接接続は拒否します．
+MCPクライアントから生成・認識・音声指示による生成を呼び出せます．接続方式は **Streamable HTTP**，URLは `http://127.0.0.1:28003/mcp`，HTTPヘッダーは `Authorization: Bearer <MOTION_API_KEYの値>` です．同じホスト上のクライアントを想定しています．別コンテナから接続する場合は到達可能なホスト名を指定してください．APIキーはクライアントの認証設定にのみ登録してください．Originヘッダー付きのブラウザからの直接接続は拒否します．
 
 既存環境は `make up-api` でAPIを再ビルドし，`make test-mcp` で初期化，ツール一覧，バックエンドの状態を確認できます．このテストは推論を実行しません．生成・認識にはそれぞれのバックエンドを起動してください．
 
@@ -269,7 +269,7 @@ MCPクライアントから生成・認識を呼び出せます．接続方式�
 
 ### ブラウザでVRMAをダウンロードする
 
-`generate_motion` と `POST /v1/motions/files` は，署名付きの `download_url` を返します．「生成したVRMAのダウンロードリンクも表示して」と依頼するときは，クエリを含むURL全体をそのまま使います．リンクを持つ人は有効期間中，その1ファイルをAPIキーなしで繰り返し取得できます．URLの共有範囲に注意し，リバースプロキシのアクセスログにクエリを残さないようにしてください．
+`generate_motion`，`generate_motion_from_voice` と `POST /v1/motions/files` は，署名付きの `download_url` を返します．「生成したVRMAのダウンロードリンクも表示して」と依頼するときは，クエリを含むURL全体をそのまま使います．リンクを持つ人は有効期間中，その1ファイルをAPIキーなしで繰り返し取得できます．URLの共有範囲に注意し，リバースプロキシのアクセスログにクエリを残さないようにしてください．
 
 Composeの既定は `http://127.0.0.1:28003`（ポートは `MOTION_PORT` に連動）です．別のPCやスマートフォンから開く場合は，**ブラウザからアクセスできる**公開ベースURLを `.env` に設定し，`make up-api` で反映してください．設定だけでは外部に公開されません．例として次の設定では，HTTPSプロキシで `/motion/v1/motions/files/` へのGETをAPIの `/v1/motions/files/` にクエリ付きで転送します．プロキシ側でもBearer認証を必須にするとリンク単独では取得できません．署名はAPI側が検証します．
 
@@ -293,9 +293,9 @@ curl -fsS -H "Authorization: Bearer $KEY" -F file=@motion_api/ui/wave.vrma \
 
 ## システム構成
 
-VRMAの生成と動作認識を1つのURLで利用するためのゲートウェイです．[text-to-vrma](https://github.com/takago/text-to-vrma) と [vrma-to-text](https://github.com/takago/vrma-to-text) は独立したプロセスで動きます．API本体はCPUだけで動作し，生成・認識モデルをロードしません．
+VRMAの生成と動作認識を1つのURLで利用するためのゲートウェイです．[text-to-vrma](https://github.com/takago/text-to-vrma) と [vrma-to-text](https://github.com/takago/vrma-to-text) は独立したプロセスで動きます．API本体はCPUだけで動作し，生成・認識モデルをロードしません．3つの関連プロジェクトは `backends/` 以下のGit submoduleとして管理します．voice-to-vrmaのみAPIコンテナ内のPythonライブラリとしてインストールし，別のサービスは起動しません．
 
-標準構成でホストに公開するのは **VRM-Motion-APIの28003番ポート** だけです．クライアントは同じ接続先とAPIキーで生成・認識の両方を使えます．
+標準構成でホストに公開するのは **VRM-Motion-APIの28003番ポート** だけです．クライアントは同じ接続先とAPIキーで生成・認識・音声指示を使えます（音声機能は任意）．
 
 ```mermaid
 flowchart TB
@@ -309,7 +309,9 @@ flowchart TB
         api -->|認識用ネットワーク| rec["vrma-to-text · 28002<br/>MG-MotionLLM · CPU / GPU"]
         gen --- weights[("生成モデル<br/>Dockerボリューム")]
         rec --- files[("認識モデル<br/>ホストの models/")]
+        api --> voice["voice-to-vrma · Pythonライブラリ"]
     end
+    voice --> asr["外部ASR / LLM API"]
 ```
 
 実線は直接接続，破線は既存のゲートウェイを経由する場合の経路です．内部の2サービスはそれぞれ専用ネットワークでAPIと通信します．外部の推論サーバーを利用する場合は，[設定](#設定)で接続先と認証キーを指定します．
@@ -321,10 +323,75 @@ flowchart TB
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
+make modules
 python -m pip install -r requirements.txt pytest
+python -m pip install ./backends/voice-to-vrma
 python -m pytest -q
 ```
 
 単体テストはGPUやモデルを必要としません．モデルと各バックエンドの利用条件はそれぞれの配布元で確認してください．
 
 WebUI用のJavaScript，モデル，サンプルはリポジトリに収録しているため，起動時にNode.jsや外部CDNは必要ありません．開発時はNode.js 22以降で `cd web && npm ci && npm run build` を実行すると，描画用スクリプトとMiloを再生成できます．[依存ライブラリのライセンス](motion_api/ui/NOTICE.txt) も同梱しています．
+
+## 音声指示（Voice-to-VRMA）
+
+独立版 [voice-to-vrma](https://github.com/takago/voice-to-vrma) v0.4.1 のASR・英語動作記述変換を利用します．生成は既存のサーバ内部関数を呼び出します．音声処理用GPUは不要です．
+
+ソースは `backends/voice-to-vrma` のGit submoduleから取得します．初期固定先は v0.4.1（`b72e12a0083cfddada0d5c75c956afe1389c2bc2`）です．通常のGitクローンでは `make modules` が固定済みコミットを取得し，DockerビルドでPythonパッケージをインストールします．マイク用の追加依存関係はAPIコンテナにはインストールしません．
+
+### v0.8.2 開発ZIPからの初回移行
+
+ZIPにはGitのgitlink（サブモジュールの参照情報）が含まれないため，既存のGitクローンにソースを適用した後，一度だけ `make register-voice` を実行してください．これは公開タグのコミットを照合し，submoduleを登録して `.gitmodules` とgitlinkをステージします．`make modules` と `make up-api` でビルドできます．既存の2つのsubmoduleは変更しません．v0.8.0開発版から移行する場合は，旧 `vendor/voice-to-vrma` を確認して削除してください．
+
+
+### 音声機能の設定（.env）
+
+`make init` で新規 `.env` を作成するか，既存の `.env` に `.env.example` の音声設定を追記します．既存の設定を上書きする必要はありません．
+
+```dotenv
+VOICE_ENABLED=1
+ASR_BASE_URL=https://asr.example.org/v1
+ASR_API_KEY=your-asr-key
+ASR_MODEL=whisper
+ASR_LANGUAGE=auto
+LLM_BASE_URL=https://llm.example.org/v1
+LLM_API_KEY=your-llm-key
+LLM_MODEL=gemma4
+LLM_REASONING_EFFORT=none
+```
+
+ASRとLLMのURL，モデル，APIキーは独立版で動作確認済みの値に変更してください．認証不要のAPIではキーを空欄にできます．`LLM_REASONING_EFFORT` は未対応のモデルでは空欄にします．`VOICE_DURATION` は指示で時間を指定しなかった場合の既定値（4秒）です．`ASR_TIMEOUT`，`LLM_TIMEOUT`（秒），`ASR_RETRIES`，`LLM_RETRIES`，`LLM_COMMAND_ONLY`，`LLM_JSON_MODE` も `.env.example` を参照してください．
+
+`VOICE_ENABLED=0`（既定）では音声機能を無効にし，従来の生成・認識は利用できます．v0.8.1以前の `voice-config/config.yaml` は読み込まれません．既に利用している場合は設定値を `.env` に移し，古い設定ファイルは不要になってから削除してください．旧ディレクトリも秘密情報保護のためGit管理対象外のままにしています．
+
+外部APIのURLはコンテナから到達可能なものを指定します（127.0.0.1はコンテナ自身）．TLS検証はシステムCAを使い，無効化しません．独自CAを使う場合はコンテナにもCAを登録してください．`.env` はGit管理対象外です．`chmod 600 .env` を推奨します．Composeではシェルでexport済みの同名変数が `.env` より優先される点に注意してください．
+
+```bash
+make config
+make up-api
+```
+
+`make config` は設定の妥当性を確認します（外部APIへの接続試験は行いません）．設定内容やAPIキーは表示しません．`make up-api` でAPIコンテナを再構築します．モーションバックエンドは別途起動済みである必要があります．新規環境では `make up` を利用してください．
+
+
+WebUIではAPI接続後にマイク入力または音声ファイルを選ぶと，認識結果と英語プロンプトが表示され，生成・再生が行われます．マイク入力はHTTPSまたはlocalhostで，ブラウザのRMS閾値による単発の発声検出を行います．Pre-roll 1000 ms，Post-roll 200 ms，無音600 ms，最大発声30秒です．Silero VADではありません．音声ファイル入力はブラウザのマイク許可不要です．
+
+REST API（既存のMOTION_API_KEYで認証）：
+
+```bash
+curl -fS http://127.0.0.1:28003/v1/motions/voice \
+  -H "Authorization: Bearer $MOTION_API_KEY" \
+  -F 'file=@input.wav' -F steps=4 -o output.vrma
+```
+
+`POST /v1/motions/voice` は既存生成と同じVRMA，JSONまたはSSEを返します．`stream=true` を指定すると既存形式のSSEになります．`POST /v1/motions/voice/prepare` は認識結果・英語プロンプト・動作時間・処理時間・指示判定をJSONで返します（生成なし）．`GET /v1/motions/voice/status` は音声機能の有効化と設定の妥当性のみを確認します．実際の接続性は確認しません．
+
+音声ファイルは最大16 MiB（既存のリクエスト制限に合わせた設定）．ASR・LLMのキーはサーバ内にのみ保持します．
+
+### MCPから音声指示
+
+`generate_motion_from_voice` は音声をBase64で受け取り，認識結果・英語プロンプト・署名付きVRMAダウンロードURLを返します．音声は最大1 MiBです．大きいファイルはRESTを利用してください．
+
+### WebUI開発
+
+配布済みの `motion_api/ui/app.js` を使用する場合はNode.js不要です．ソース変更後は `cd web && npm ci && npm exec -- esbuild app.js --bundle --minify --legal-comments=inline --outfile=../motion_api/ui/app.js` で再生成できます．ブラウザ側の音声入力は単発RMS検出です．Silero VADや常時連続音声入力は独立CLI版を利用してください．

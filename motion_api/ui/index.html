@@ -114,6 +114,17 @@
             <label for="prompt">動作の指示</label>
             <textarea id="prompt" rows="3" maxlength="3000">
 Wave your right hand and then lower it.</textarea>
+            <div id="voicePanel">
+              <label>音声指示</label>
+              <div class="actions">
+                <button id="voiceMic" type="button">マイク入力</button>
+                <button id="voiceOpen" type="button">音声ファイル</button>
+              </div>
+              <input id="voiceFile" type="file" accept="audio/*,.webm,.m4a" hidden />
+              <label>発声検出感度（RMS閾値）<input id="voiceThreshold" type="number" min="0.002" max="0.2" step="0.001" value="0.012" /></label>
+              <p>音声認識結果：<span id="voiceTranscript" aria-live="polite"></span></p>
+            </div>
+
             </div>
             <div class="options">
               <label

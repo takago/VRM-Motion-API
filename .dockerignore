@@ -3,3 +3,11 @@
 !motion_api/
 !motion_api/*.py
 !motion_api/ui/**
+!backends/
+!backends/voice-to-vrma/
+!backends/voice-to-vrma/pyproject.toml
+!backends/voice-to-vrma/README.md
+!backends/voice-to-vrma/LICENSE
+!backends/voice-to-vrma/voice_to_vrma/
+!backends/voice-to-vrma/voice_to_vrma/**
+**/__pycache__/

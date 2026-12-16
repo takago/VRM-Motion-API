@@ -148,7 +148,7 @@ def rpc(api, method, **params):
     return r.json()["result"]
 
 
-def test_mcp(api):
+def test_mcp(api, monkeypatch):
     assert api.post("/mcp", headers={"Authorization": ""}).status_code == 401
     assert (
         api.post("/mcp", headers={"Origin": "https://example.org"}).status_code == 403
@@ -164,6 +164,7 @@ def test_mcp(api):
     assert {t["name"] for t in rpc(api, "tools/list")["tools"]} == {
         "motion_status",
         "generate_motion",
+        "generate_motion_from_voice",
         "describe_motion",
     }
 
@@ -209,6 +210,20 @@ def test_mcp(api):
         == "wave"
     )
     assert call("describe_motion", motion_id="missing")["isError"]
+    from motion_api import voice
+    from voice_to_vrma.pipeline import Plan
+
+    async def fake_voice(audio_base64, filename, duration):
+        assert audio_base64 == "YXVkaW8=" and filename == "input.wav"
+        return Plan("手を振って", "wave", duration or 4, True, {})
+
+    monkeypatch.setattr(voice, "plan_base64", fake_voice)
+    result = call("generate_motion_from_voice", audio_base64="YXVkaW8=", steps=5, seed=123)
+    assert not result["isError"], result
+    info = result["structuredContent"]
+    assert info["prompt"] == "wave" and info["is_motion"]
+    assert api.get(info["download_url"], headers={"Authorization": ""}).content == b"glTFtest"
+
 
 
 def test_motion_files(api, monkeypatch):
@@ -268,3 +283,25 @@ def test_public_base(monkeypatch):
         assert info["download_url"].startswith(
             "https://example.org/motion/v1/motions/files/"
         )
+
+
+def test_voice_gateway(api, monkeypatch, tmp_path):
+    from motion_api import voice
+    from voice_to_vrma.pipeline import Plan
+    monkeypatch.setenv("VOICE_ENABLED", "0")
+    path = "/v1/motions/voice"
+    files = {"file": ("test.wav", b"audio")}
+    assert api.get(path + "/status").json() == {"configured": False}
+    assert api.post(path, files=files).status_code == 503
+    assert api.post(path, files=files, headers={"Authorization": ""}).status_code == 401
+    async def fake_plan(file, duration):
+        return Plan("右手を振って", "Wave right hand.", duration or 4, True, {})
+    monkeypatch.setattr(voice, "plan_audio", fake_plan)
+    def handle(req):
+        data = json.loads(req.content)
+        assert data["prompt"] == "Wave right hand."
+        assert data["duration"] == 4
+        return httpx.Response(200, content=b"glTFtest")
+    mock(handle)
+    assert api.post(path, files=files).content == b"glTFtest"
+    assert api.post(path + "/prepare", files=files).json()["prompt"] == "Wave right hand."

@@ -1,8 +1,13 @@
 FROM python:3.12-slim-bookworm
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+COPY backends/voice-to-vrma/ /tmp/voice-to-vrma/
+RUN pip install --no-cache-dir /tmp/voice-to-vrma && rm -rf /tmp/voice-to-vrma
+
 COPY motion_api/ motion_api/
 USER 1000:1000
 EXPOSE 28003

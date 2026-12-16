@@ -22,7 +22,7 @@ async def main():
         await session.initialize()
         names = {t.name for t in (await session.list_tools()).tools}
         print("Tools:", sorted(names))
-        if not {"motion_status", "generate_motion", "describe_motion"} <= names:
+        if not {"motion_status", "generate_motion", "generate_motion_from_voice", "describe_motion"} <= names:
             raise RuntimeError("Missing motion tools")
         status = await session.call_tool("motion_status", {})
         if status.isError or not status.structuredContent:
