@@ -303,3 +303,84 @@ def test_recognition_does_not_wait_for_caption_translation(monkeypatch):
         finally:
             release.set();task.cancel();await asyncio.gather(task,return_exceptions=True)
     asyncio.run(run())
+
+
+def test_posture_decision_validation_and_barrier():
+    d=behavior.decision({'action':'move','posture_status':'transition','prompt':'rise to standing',
+                         'verify_after':False,'steps':[{'action':'move','prompt':'dance'}]})
+    assert d['verify_after'] and not d['steps']
+    d=behavior.decision({'action':'wait','posture_status':'uncertain','steps':[{'action':'move','prompt':'dance'}]})
+    assert not d['steps']
+    for invalid in ({'action':'move','prompt':'dance','posture_status':'uncertain'},
+                    {'action':'wait','posture_status':'transition'},
+                    {'action':'move','prompt':'dance','verify_after':'false'}):
+        with pytest.raises(behavior.PlanningError):behavior.decision(invalid)
+
+
+def test_get_up_requires_post_completion_recognition_and_replans(monkeypatch):
+    async def run():
+        b,backend,ws=context()
+        b.policy='dance upright'
+        planner=AsyncMock(side_effect=[
+            behavior.decision({'action':'move','posture_status':'transition','prompt':'get up','steps':[{'action':'move','prompt':'dance'}]}),
+            behavior.decision({'action':'move','posture_status':'transition','prompt':'rise from kneeling'}),
+            behavior.decision({'action':'move','posture_status':'ready','prompt':'dance','steps':[{'action':'move','prompt':'dance again'}]})])
+        monkeypatch.setattr(behavior,'plan',planner)
+        await b.run(1,'lying on the floor');first=b.pending
+        assert first.verify_after and not b.steps
+        b.state({'mode':'autonomous','policy':'dance upright','revision':1,'busy':True,'playing_id':first.id})
+        await b.run(1,'lying',first.id,first.end)
+        assert b.ready is None and planner.await_count==1
+        b.ack({'id':first.id,'revision':1,'status':'finished'})
+        b.state({'mode':'autonomous','policy':'dance upright','revision':1,'busy':False})
+        b.session.add(sample(2,1.1));b.caption=(1.1,0.5,'standing')
+        await b.run(1,'standing');assert planner.await_count==1 and b.pending is None
+        b.caption=(5.1,1.1,'still kneeling')
+        # Simulate a later frame without a discontinuity in the pose stream.
+        b.session.frames[-1]['time']=5.1
+        await b.run(1,'still kneeling');second=b.pending
+        assert second.prompt=='rise from kneeling' and second.verify_after
+        assert planner.call_args.args[1]['verification_required']=='get up'
+        b.ack({'id':second.id,'revision':1,'status':'finished'})
+        b.session.add(sample(3,5.15));b.caption=(9.2,5.2,'standing upright')
+        b.session.frames[-1]['time']=9.2
+        await b.run(1,'standing upright')
+        assert b.pending.prompt=='dance' and not b.pending.verify_after and not b.verification_prompt
+        assert b.steps[0]['prompt']=='dance again'
+    asyncio.run(run())
+
+
+def test_prefetched_prerequisite_is_replanned_from_actual_pose(monkeypatch):
+    async def run():
+        b,backend,ws=context()
+        planner=AsyncMock(return_value=behavior.decision({'action':'move','posture_status':'ready','prompt':'sit down',
+            'steps':[{'action':'move','prompt':'stand up','verify_after':True},{'action':'move','prompt':'walk'}]}))
+        monkeypatch.setattr(behavior,'plan',planner)
+        await b.run(1,'standing');first=b.pending
+        b.state({'mode':'autonomous','policy':'walk naturally','revision':1,'busy':True,'playing_id':first.id})
+        await b.run(1,'sitting down',first.id,first.end)
+        assert first.verify_after and not b.ready and not b.steps and backend.post.await_count==2
+        b.ack({'id':first.id,'revision':1,'status':'finished'})
+        assert b.verification_prompt=='sit down'
+        b.state({'mode':'autonomous','policy':'new policy','revision':2,'busy':False})
+        assert not b.verification_prompt and b.verification_since is None
+    asyncio.run(run())
+
+
+def test_autonomous_plan_retries_missing_posture_assessment(monkeypatch):
+    import json
+    from motion_api.settings import DEFAULTS
+    calls=[]
+    def handler(request):
+        calls.append(json.loads(request.content))
+        reply={'action':'move','prompt':'dance'} if len(calls)==1 else {
+            'action':'move','posture_status':'transition','prompt':'get up from the floor'}
+        return httpx.Response(200,json=completion(json.dumps(reply)))
+    monkeypatch.setattr(behavior,'current',lambda:{**DEFAULTS,'LLM_BASE_URL':'http://test/v1'})
+    monkeypatch.setattr(behavior,'client',lambda *_:httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    async def run():
+        app=SimpleNamespace(state=SimpleNamespace(languages=SimpleNamespace(slots=asyncio.Semaphore(1))))
+        d=await behavior.plan(app,{'mode':'autonomous','policy':'dance','observation':'lying supine'})
+        assert d['verify_after'] and d['prompt']=='get up from the floor'
+    asyncio.run(run())
+    assert len(calls)==2 and 'Missing posture_status' in calls[1]['messages'][-1]['content']
