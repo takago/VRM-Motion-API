@@ -120,15 +120,17 @@ WebUIの選択欄は，解析に使うモデルを指定します．認識サー
 | `make up` | API，生成（GPU），認識（CPU） |
 | `make up GPU=1` | API，生成（GPU），認識（GPU，cu128） |
 | `make up-api` | APIのみ．別途設定した既存サーバーに接続 |
-| `make up-generation` | APIと生成 |
-| `make up-recognition` | APIと認識．GPUを使う場合は `GPU=1` を追加 |
+| `make up-generation` | 生成のみ更新（APIが未起動ならAPIも起動） |
+| `make up-recognition` | 認識のみ更新（APIが未起動ならAPIも起動）．GPUを使う場合は `GPU=1` を追加 |
 | `make up-capture` | APIとキャプチャ（GPU） |
 | `make up-all` | API，生成（GPU），認識（CPU），キャプチャ（GPU） |
 | `make up-all GPU=1` | API，生成・認識・キャプチャ（GPU） |
 | `make down` | 全サービスを停止・削除．モデルは保持 |
 | `make update` | Gitをfast-forwardで更新し，固定先のサブモジュールを取得 |
 
-起動するサービスを減らす場合は，先に `make down` を実行します．`make update` 後は希望の構成で起動し直します．
+起動するサービスを減らす場合は，先に `make down` を実行します．`make update` 後は希望の構成で起動し直します． 部分更新では全プロファイルを認識させ，対象サービスのみを `--no-deps` 付きで更新します．他の稼働中のコンテナを削除しないよう `COMPOSE_REMOVE_ORPHANS=false` を指定します．`make up-api` は停止済みのバックエンドを起動しないので，必要なサービスが停止している場合は `make up` または `make up-all` を実行してください．ローカルキャプチャが稼働しAPIで有効な場合はAPI単体更新でもその状態を引き継ぎます．`VIDEO_ENABLED=0 make up-api` で明示的に無効化できます（管理設定の上書きがある場合はそちらが優先）．
+
+`make` はシンボリックリンク経由でも実体ディレクトリをComposeのプロジェクトディレクトリとして指定します．独自のプロジェクト名を使用中の場合は `.env` に既存の `COMPOSE_PROJECT_NAME` を設定してください．名前を変更すると既存コンテナ・ネットワーク・ボリュームが別プロジェクトとして扱われるため，安易に変更しないでください．
 
 生成・キャプチャのモデルはComposeの名前付きボリュームに，認識側は既定で `./models` に残ります．`docker compose down -v` はモデル用ボリュームを削除するため通常の更新では使用しません．過去のプロジェクトの生成用ボリュームは自動では引き継がれません．同じGPUで既存サーバーを動かしている場合はメモリ使用量に注意してください．
 

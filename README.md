@@ -118,6 +118,10 @@ WebUIで「マイク ON」を押せば，Silero VADによる発声終了検出�
 | `make down` | 全サービスを停止（モデルは保持） |
 | `make update` | Gitとサブモジュールを更新 |
 
+部分更新では，稼働中の他サービスを停止・再構築しません．`make up-api` はAPIのみ，`make up-generation` / `make up-recognition` は指定バックエンドのみを更新します（APIが未起動の場合はAPIも起動）．`make up-capture` は映像機能を有効にするためAPIとキャプチャを更新します．全サービスの起動は `make up-all GPU=1`（認識GPU利用時）です．`make up-api` は既に起動中のローカルキャプチャの有効状態を維持します．明示的に無効化する場合は `VIDEO_ENABLED=0 make up-api` とし，管理画面での上書き設定がある場合はそちらも変更してください．
+
+シンボリックリンクからの操作でも実体ディレクトリをComposeのプロジェクトディレクトリに使用します．既存の独自プロジェクト名は `.env` の `COMPOSE_PROJECT_NAME` で固定してください（既存環境の名前は `docker compose ls` で確認）．
+
 既存環境は `make update` 後に `.env` の不足項目を設定し，元の起動コマンドを再実行します．キャプチャを追加する場合は上記のURLを設定して `make up-all` などを使用します．詳細は[更新手順](docs/setup.md#既存環境の更新)へ．
 
 ## API・MCP

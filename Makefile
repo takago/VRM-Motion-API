@@ -1,4 +1,8 @@
-COMPOSE = docker compose -f compose.yaml $(if $(filter 1,$(GPU)),-f compose.gpu.yaml) $(if $(wildcard .motion-managed.compose.json),-f .motion-managed.compose.json)
+# Use the physical checkout path, even when entered through a symlink.
+# Explicit COMPOSE_PROJECT_NAME (including .env) still wins.
+# Never prune other containers as a side effect of an update.
+override export COMPOSE_REMOVE_ORPHANS := false
+COMPOSE = docker compose --project-directory "$(realpath .)" -f compose.yaml $(if $(filter 1,$(GPU)),-f compose.gpu.yaml) $(if $(wildcard .motion-managed.compose.json),-f .motion-managed.compose.json)
 ALL = $(COMPOSE) --profile generation --profile recognition
 CAPTURE = VIDEO_ENABLED=1 $(COMPOSE) --profile capture
 EVERY = $(ALL) --profile capture
@@ -19,13 +23,13 @@ up: modules
 	@extra=$$($(ALL) config --format json | python3 motion_api/video_env.py --profile) && \
 	  $(ALL) $$extra up -d --build
 up-api: voice-module
-	$(COMPOSE) up -d --build motion-api
+	sh tools/compose-up-service.sh motion-api $(EVERY)
 up-generation: voice-module
 	git submodule update --init backends/text-to-vrma
-	$(COMPOSE) --profile generation up -d --build
+	sh tools/compose-up-service.sh text-to-vrma $(EVERY)
 up-recognition: voice-module
 	git submodule update --init backends/vrma-to-text
-	$(COMPOSE) --profile recognition up -d --build
+	sh tools/compose-up-service.sh vrma-to-text $(EVERY)
 capture-module:
 	@git ls-files --stage -- backends/video-to-vrma | grep -q '^160000 ' || { echo "Missing video-to-vrma gitlink; use a recursive Git clone." >&2; exit 1; }
 	git submodule update --init --recursive -- backends/video-to-vrma
@@ -33,7 +37,7 @@ capture-module:
 capture-config:
 	@$(CAPTURE) config --format json | python3 motion_api/video_env.py --require-local
 up-capture: voice-module capture-module capture-config
-	$(CAPTURE) up -d --build motion-api video-to-vrma
+	VIDEO_ENABLED=1 $(EVERY) up -d --build --no-deps motion-api video-to-vrma
 up-all: modules capture-module capture-config
 	$(ALL_CAPTURE) up -d --build
 down:

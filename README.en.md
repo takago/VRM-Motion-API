@@ -102,6 +102,8 @@ Turn the microphone on once in Motion Studio and issue successive spoken command
 - REST: `/v1/motions/generations`, `/v1/motions/descriptions`, `/v1/motions/voice`, `/v1/motions/captures` (project-specific extensions).
 - MCP: `/mcp` (Streamable HTTP). Both use `Authorization: Bearer <MOTION_API_KEY>`.
 - `make status`, `make logs`, `make down` (keeps models), `make update` (updates Git and submodules).
+- Partial updates preserve running sibling services: `make up-api` updates only the API; `make up-generation` / `make up-recognition` update only the selected backend (starting the API too if it is not running). `make up-capture` updates the API and capture to enable video. API-only updates preserve an already enabled and running local capture deployment; explicitly use `VIDEO_ENABLED=0 make up-api` to disable it (also change any managed override). Use `make up-all GPU=1` to start the full GPU deployment.
+- Make uses the physical checkout as the Compose project directory, including when accessed through a symlink. Keep a custom existing project name by setting `COMPOSE_PROJECT_NAME` in `.env` (check `docker compose ls` first).
 - For an existing installation, preserve `.env`, run `make update`, set any new configuration and rerun the desired start command.
 
 ## Documentation
