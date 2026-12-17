@@ -458,3 +458,114 @@ def test_translation_failure_does_not_stop_recognition(monkeypatch):
         finally:
             task.cancel();await asyncio.gather(task,return_exceptions=True)
     asyncio.run(run())
+
+
+def recovery_step(target='standing', prompt='get up smoothly', **kwargs):
+    return {'action':'move','posture_status':'transition','transition_target':target,
+            'prompt':prompt,'duration':3,'wait':20,**kwargs}
+
+
+def test_complete_getup_is_conditioned_and_zero_wait(monkeypatch):
+    async def run():
+        b,backend,_=context()
+        monkeypatch.setattr(behavior,'plan',AsyncMock(return_value=behavior.decision(recovery_step())))
+        await b.run(1,'lying on the floor')
+        body=backend.post.call_args_list[0].kwargs['json']
+        assert body['duration']==8 and body['targetPose']==behavior.standing_target()
+        assert body['initialPose']==b.pose()
+        assert b.pending.wait==0 and b.pending.verify_after
+        assert not b.steps
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('mode',['autonomous','recovery'])
+def test_recovery_chain_prefetches_only_prerequisites(monkeypatch,mode):
+    async def run():
+        b,backend,_=context()
+        b.state({'mode':mode,'policy':'walk naturally','revision':1,'busy':False})
+        planner=AsyncMock(return_value=behavior.decision(recovery_step('intermediate','roll to kneeling',
+            steps=[recovery_step('standing','rise from kneeling')])))
+        monkeypatch.setattr(behavior,'plan',planner)
+        await b.run(1,'lying');first=b.pending
+        assert first.transition_chain and not first.verify_after and first.wait==0
+        assert 'targetPose' not in backend.post.call_args_list[0].kwargs['json']
+        b.state({'mode':mode,'policy':'walk naturally','revision':1,'busy':True,'playing_id':first.id})
+        # Exercise scheduler, not only direct worker entry.
+        loop=asyncio.create_task(b.tick())
+        try:
+            async with asyncio.timeout(2):
+                while not b.ready: await asyncio.sleep(.01)
+            assert b.ready.verify_after and b.ready.prompt=='rise from kneeling'
+            assert planner.await_count==1
+            assert backend.post.call_args_list[2].kwargs['json']['targetPose']==behavior.standing_target()
+            assert backend.post.call_args_list[2].kwargs['json']['initialPose']==first.end
+            b.ack({'id':first.id,'revision':1,'status':'finished'})
+            b.state({'mode':mode,'policy':'walk naturally','revision':1,'busy':False})
+            b.session.add(sample(2,1.1))
+            async with asyncio.timeout(2):
+                while not b.pending: await asyncio.sleep(.01)
+            last=b.pending;assert last.prompt=='rise from kneeling'
+            b.ack({'id':last.id,'revision':1,'status':'finished'})
+            assert b.verification_prompt and b.verification_target=='standing'
+            b.session.add(sample(3,1.15))
+            b.caption=(1.15,0.5,'kneeling')
+            await asyncio.sleep(.1)
+            assert planner.await_count==1 and b.pending is None
+        finally:
+            loop.cancel();await asyncio.gather(loop,return_exceptions=True);await b.close()
+    asyncio.run(run())
+
+
+def test_invalid_recovery_chain_keeps_verification_barrier():
+    for steps in ([],[{'action':'move','prompt':'dance'}], [recovery_step('intermediate')]):
+        d=behavior.decision(recovery_step('intermediate',steps=steps))
+        assert d['verify_after'] and not d['transition_chain'] and not d['steps']
+    normal=behavior.decision({'action':'move','prompt':'dance','duration':3,'wait':0})
+    assert normal['duration']==3 and normal['transition_target'] is None
+
+
+def test_short_checkpoint_recognition_uses_actual_post_finish_frames(monkeypatch):
+    from motion_api.pose_session import recognize_loop
+    async def run():
+        b,_,ws=context();b.verification_prompt='get up';b.verification_since=1.05
+        b.idle_since=1.05; b.verification_target='standing'
+        rec=SimpleNamespace(post=AsyncMock(side_effect=lambda *a,**k:httpx.Response(200,json={'text':'standing'})))
+        task=asyncio.create_task(recognize_loop(ws,b.session,rec,4,2,'mg-motionllm-m2t','en',b))
+        try:
+            for i in range(2,41): b.session.add(sample(i,1+i/20))
+            await asyncio.sleep(.05);rec.post.assert_not_called()
+            b.session.add(sample(41,3.05))
+            async with asyncio.timeout(2):
+                while b.caption is None: await asyncio.sleep(.01)
+            payload=rec.post.call_args.kwargs['json']['positions']
+            assert len(payload)==41 and payload[0][0][0]==pytest.approx(1.05)
+            assert b.caption[1]==pytest.approx(1.05) and b.caption_state() is None
+        finally:
+            task.cancel();await asyncio.gather(task,return_exceptions=True)
+    asyncio.run(run())
+
+
+def test_interruption_cancels_recovery_chain(monkeypatch):
+    async def run():
+        b,_,_=context()
+        monkeypatch.setattr(behavior,'plan',AsyncMock(return_value=behavior.decision(recovery_step('intermediate',steps=[recovery_step()]))))
+        await b.run(1,'lying');first=b.pending
+        b.state({'mode':'autonomous','policy':'walk naturally','revision':1,'busy':True,'playing_id':first.id})
+        await b.run(1,'lying',first.id,first.end);assert b.ready
+        b.state({'mode':'off','policy':'','revision':2,'busy':True})
+        assert not b.ready and not b.pending and not b.steps and not b.verification_target
+    asyncio.run(run())
+
+
+def test_failed_recovery_prefetch_returns_to_verification(monkeypatch):
+    async def run():
+        b,backend,_=context()
+        monkeypatch.setattr(behavior,'plan',AsyncMock(return_value=behavior.decision(recovery_step('intermediate',steps=[recovery_step()]))))
+        await b.run(1,'lying');first=b.pending
+        b.state({'mode':'autonomous','policy':'walk naturally','revision':1,'busy':True,'playing_id':first.id})
+        backend.post.side_effect=RuntimeError('generation failed')
+        await b.run(1,'lying',first.id,first.end)
+        assert first.verify_after and not b.ready and not b.steps
+        b.ack({'id':first.id,'revision':1,'status':'finished'})
+        assert b.verification_prompt and not b.resume_observed
+    asyncio.run(run())

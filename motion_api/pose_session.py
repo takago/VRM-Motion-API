@@ -12,7 +12,7 @@ from .pose import frame, BONES
 from .capture import websocket_auth_mode
 from .protocol import REC, MODELS
 from .transport import close_response, read_limited
-from .behavior import Behavior
+from .behavior import Behavior, VERIFY_WINDOW
 
 progress=logging.getLogger("uvicorn.error")
 FPS=20
@@ -71,13 +71,22 @@ async def recognize_loop(ws,s,backend,window,hop,model,output_language=None,beha
                     progress.warning('Pose caption translation failed session=%s error=%s', s.id[:8], type(exc).__name__)
             if s.epoch==epoch:await ws.send_json(event)
     publisher=asyncio.create_task(publish())
-    last=-float('inf'); last_epoch=-1; last_log=0.
+    last=-float('inf'); last_epoch=-1; last_log=0.; last_checkpoint=None
     try:
         while True:
             await s.changed.wait(); s.changed.clear()
             if publisher.done():await publisher
             if s.epoch!=last_epoch: last=-float('inf'); last_epoch=s.epoch
-            item=s.window(window)
+            # During a checkpoint use a real, shorter post-completion window.
+            # Never count frames from the preceding motion as verification.
+            checkpoint = None
+            span_needed = window
+            if behavior is not None and behavior.verification_prompt and behavior.verification_since is not None and behavior.idle_since is not None:
+                checkpoint = (behavior.revision, behavior.verification_since)
+                span_needed = min(window, VERIFY_WINDOW)
+                if not s.frames or s.frames[-1]['time']-span_needed < max(behavior.verification_since, behavior.idle_since)-.001:
+                    continue
+            item=s.window(span_needed)
             if item is None:
                 now=time.monotonic()
                 if behavior is not None and behavior.mode!='off' and now-last_log>=5:
@@ -85,8 +94,8 @@ async def recognize_loop(ws,s,backend,window,hop,model,output_language=None,beha
                     span=s.frames[-1]['time']-s.frames[0]['time'] if s.frames else 0.
                     progress.info('Pose recognition collecting session=%s frames=%d span=%.2fs required=%.2fs',s.id[:8],len(s.frames),span,window)
                 continue
-            if item[0]-last<hop-.001:continue
-            end,positions=item;last=end;epoch=s.epoch
+            if item[0]-last<hop-.001 and checkpoint==last_checkpoint:continue
+            end,positions=item;last=end;epoch=s.epoch;last_checkpoint=checkpoint
             try:
                 started=time.monotonic()
                 response=await backend.post('/v1/motions/describe-poses',json={'positions':positions,'detailed':MODELS[model]=='m2dt'})
@@ -96,11 +105,11 @@ async def recognize_loop(ws,s,backend,window,hop,model,output_language=None,beha
                 text=result['text']
                 if not isinstance(text,str):raise ValueError('Invalid recognition response')
                 if behavior is not None:
-                    behavior.caption=(end,end-window,text)
+                    behavior.caption=(end,end-span_needed,text)
                     behavior.metrics['recognition_seconds']=round(time.monotonic()-started,3)
                 if behavior is not None and behavior.mode!='off':
                     progress.info('Pose recognition completed session=%s elapsed=%.3fs',s.id[:8],time.monotonic()-started)
-                event={'type':'caption','start':end-window,'end':end,'text':text,'model':model}
+                event={'type':'caption','start':end-span_needed,'end':end,'text':text,'model':model}
                 if mailbox.full():mailbox.get_nowait()
                 mailbox.put_nowait((epoch,event))
             except (HTTPException,ValueError,KeyError,httpx.HTTPError) as e:
