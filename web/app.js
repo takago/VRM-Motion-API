@@ -1,3 +1,4 @@
+import {PoseSession} from "./pose-session.js";
 import { $, msg, installIcons } from "./ui-common.js";
 import { createAPI, events } from "./api-client.js";
 import { createPlayer } from "./player.js";
@@ -13,6 +14,7 @@ const player = createPlayer({
   hasCurrentDemo: () => continuous.session?.current != null,
   onEnded: () => continuous.ended(),
 });
+const poseSession=new PoseSession({authenticated:connection.authenticated,authenticate:connection.cameraAuth,sample:player.samplePose,recognize:()=>$("poseRecognition").checked,onCaption:text=>$("poseCaption").textContent=text,onStatus:text=>$("poseStatus").textContent=text});
 const continuous = new ContinuousDemo({
   chooseNext: randomChoice,
   generate: (index, signal) => generateFile(choices[index][1], signal, choices[index][0] + ".vrma"),
@@ -95,7 +97,7 @@ $("userModel").onclick = () => {
 };
 $("defaultModel").onclick = () => {
   $("choose").close();
-  local(async () => player.avatar(await (await fetch("/ui/milo.vrm")).blob()));
+  local(async () => (poseSession.close(),player.avatar(await (await fetch("/ui/milo.vrm")).blob())));
 };
 $("resetWave").onclick = () => {
   $("choose").close();
@@ -106,7 +108,7 @@ function read(file) {
   if (!file) return;
   local(async () => {
     if (/\.vrma$/i.test(file.name)) await player.motion(file);
-    else if (/\.vrm$/i.test(file.name)) await player.avatar(file);
+    else if (/\.vrm$/i.test(file.name)) {poseSession.close();await player.avatar(file);}
     else throw Error("VRMまたはVRMAを指定してください");
   });
 }
@@ -132,6 +134,7 @@ async function generateFile(input, signal, name) {
     steps: Number($("steps").value),
     duration: Number($("duration").value),
     stream: $("stream").checked,
+    ...(continuous.session?.current!=null ? {initialPose:player.endpointPose()} : poseSession.fields()),
   };
   if (!body.input || !validSettings())
     throw Error("生成条件を確認してください");
@@ -354,7 +357,7 @@ $("describe").onclick = () => run(false);
 $("stop").onclick = () => controller?.abort();
 local(async () => {
   player.setup();
-  await player.avatar(await (await fetch("/ui/milo.vrm")).blob());
+  await (poseSession.close(),player.avatar(await (await fetch("/ui/milo.vrm")).blob()));
   await player.motion(await (await fetch("/ui/wave.vrma")).blob(), false);
 });
 
@@ -366,6 +369,7 @@ window.motionCaptureStudio = {
   connect: () => $("connect").click(),
   api,
   cameraAuth: connection.cameraAuth,
+  poseFields:()=>poseSession.fields(),
   begin() {
     if (!player.ready || loading || busy || voiceSession || !player.beginCapture()) return false;
     captureOwnsPlayer = busy = true;
@@ -385,6 +389,7 @@ window.motionCaptureStudio = {
   load: file => local(() => player.motion(file, true)),
 };
 addEventListener("pagehide", event => {
+  poseSession.close();
   stopVoice();
   controller?.abort();
   continuous.stop();

@@ -122,11 +122,17 @@ def create_voice_router(generate, Generate):
     async def voice(file: UploadFile, duration: float | None = Form(None, gt=0, le=60),
                     model: Literal['ardy'] = Form('ardy'), steps: int = Form(4, ge=1, le=10),
                     stream: bool = Form(False), response_format: Literal['vrma', 'json'] = Form('vrma'),
-                    seed: int | None = Form(None, ge=0, le=4294967295)):
+                    seed: int | None = Form(None, ge=0, le=4294967295),
+                    session_id: str | None = Form(None), initialPose: str | None = Form(None), targetPose: str | None = Form(None)):
         plan = await plan_audio(file, duration)
         if not plan.is_motion:
             raise HTTPException(422, 'No motion command detected')
+        import json
+        try:
+            poses={k:json.loads(v) for k,v in (("initialPose",initialPose),("targetPose",targetPose)) if isinstance(v,str)}
+        except ValueError as e: raise HTTPException(422,"Invalid pose JSON") from e
         return await generate(Generate(model=model, input=plan.prompt, duration=plan.duration,
+            session_id=session_id if isinstance(session_id,str) else None, **poses,
             steps=steps, stream=stream, response_format=response_format, seed=seed))
     return router
 

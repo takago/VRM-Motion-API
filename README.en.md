@@ -109,3 +109,7 @@ Turn the microphone on once in Motion Studio and issue successive spoken command
 Detailed guides are currently in Japanese: [Setup and troubleshooting](docs/setup.md), [Motion Studio](docs/studio.md), [Capture](CAPTURE.md), [Voice](docs/voice.md), [REST API and MCP](docs/api.md), [Development](docs/development.md).
 
 Third-party models and dependencies retain their own licenses. The default capture model is InstantHMR `medium-commercial`. See the backend repositories and the [WebUI NOTICE](motion_api/ui/NOTICE.txt).
+
+## v0.11.0: shared pose sessions (development)
+
+Clients can publish actual avatar poses over `WS /v1/motions/poses/realtime`. Generation and capture can reference the latest live pose with `session_id`; explicit `initialPose` takes precedence. Optional continuous captioning uses pose history directly without serializing VRMA files. See [protocol v1](docs/pose-stream-v1.md). Existing file APIs remain available.

@@ -151,3 +151,12 @@ REST APIとMCPは同じホストとAPIキーを利用します．
 各バックエンド・学習済みモデルには配布元の利用条件が適用されます．キャプチャの既定モデルはInstantHMRの `medium-commercial` です．第三者素材・ライブラリの情報は各リポジトリと[WebUIのNOTICE](motion_api/ui/NOTICE.txt)を参照してください．
 
 関連：[FusionVRM](https://github.com/takago/FusionVRM) · [OpenAI-Compat-Gateway](https://github.com/takago/OpenAI-Compat-Gateway)
+
+## v0.11.0: 共通姿勢セッション（開発版）
+
+クライアントから `WS /v1/motions/poses/realtime` に現在の骨格を継続送信できます．
+Text/Voice/Videoの生成・推定APIでは `session_id` でセッションの最新姿勢を指定できます．
+明示的な `initialPose` があればそちらを優先します．切断または1秒以上更新されていないセッションは409を返します．
+単発のVRMA入出力と従来の20ボーン `initialPose` は維持します．
+詳細は [姿勢ストリーム仕様](docs/pose-stream-v1.md) を参照してください．
+Motion Studioの連続認識は初期値OFFです．有効化すると現在表示している骨格の履歴から認識結果を出力します．

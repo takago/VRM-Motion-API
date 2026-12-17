@@ -88,7 +88,7 @@ class MotionStore:
         return self.entries[key][1]
 
 
-def build_server(store, health, generate, recognize, request_type, capture=None):
+def build_server(store, health, generate, recognize, request_type, capture=None, poses=None):
     # The gateway authenticates every request and rejects browser Origins.
     server = FastMCP(
         "VRM-Motion-Engine",
@@ -110,9 +110,10 @@ def build_server(store, health, generate, recognize, request_type, capture=None)
         duration: Annotated[float, Field(gt=0, le=60)] = 4.0,
         steps: Annotated[int, Field(ge=1, le=10)] = 4,
         seed: Annotated[int, Field(ge=0, le=4294967295)] | None = None,
+        session_id: str | None = None, initialPose: dict | None = None, targetPose: dict | None = None,
     ) -> dict[str, object]:
         """Generate VRMA from an English action prompt. Duration in seconds. Returns a temporary motion_id for describe_motion and a temporary download_url. Give the user the complete download_url as a clickable link without modifying its query string. Does not play the motion."""
-        body = request_type(input=prompt, duration=duration, steps=steps, seed=seed)
+        body = request_type(input=prompt, duration=duration, steps=steps, seed=seed, session_id=session_id, initialPose=initialPose, targetPose=targetPose)
         result = await generate(body)
         return store.save(result.body)
 
@@ -123,6 +124,7 @@ def build_server(store, health, generate, recognize, request_type, capture=None)
         duration: Annotated[float, Field(gt=0, le=60)] | None = None,
         steps: Annotated[int, Field(ge=1, le=10)] = 4,
         seed: Annotated[int, Field(ge=0, le=4294967295)] | None = None,
+        session_id: str | None = None, initialPose: dict | None = None, targetPose: dict | None = None,
     ) -> dict[str, object]:
         """Generate VRMA from a spoken motion command encoded as base64 audio (max 1 MiB). Returns transcript, English prompt and temporary signed download URL. Use REST /v1/motions/voice for larger files. Does not play the motion."""
         from .voice import plan_base64
@@ -130,7 +132,7 @@ def build_server(store, health, generate, recognize, request_type, capture=None)
         plan = await plan_base64(audio_base64, filename, duration)
         if not plan.is_motion:
             return {"is_motion": False, "transcript": plan.transcript}
-        body = request_type(input=plan.prompt, duration=plan.duration, steps=steps, seed=seed)
+        body = request_type(input=plan.prompt, duration=plan.duration, steps=steps, seed=seed, session_id=session_id, initialPose=initialPose, targetPose=targetPose)
         result = await generate(body)
         return {**store.save(result.body), "is_motion": True,
                 "transcript": plan.transcript, "prompt": plan.prompt, "duration": plan.duration}
@@ -155,13 +157,17 @@ def build_server(store, health, generate, recognize, request_type, capture=None)
         @server.tool()
         async def start_capture(source: str, duration: Annotated[float, Field(gt=0, le=600)] = 30,
                                 fps: Annotated[int, Field(ge=5, le=60)] = 30,
-                                root_motion: bool = False) -> dict[str, object]:
+                                root_motion: bool = False, initialPose: dict | None = None, session_id: str | None = None) -> dict[str, object]:
             """Start recording a configured network video source, not an arbitrary URL or browser camera. Returns capture id; send video separately."""
             if source == 'browser-camera':
                 raise HTTPException(400, 'Use Motion Studio for browser camera')
             body = CaptureStart(source=source, fps=fps, max_duration=duration,
-                                root_motion=root_motion, preview=False)
-            return await capture().json('POST', payload=body.model_dump())
+                                root_motion=root_motion, preview=False, initialPose=initialPose)
+            from .pose import resolve
+            initial=resolve(poses() if poses else None,initialPose,session_id)
+            payload=body.model_dump(exclude={'session_id','initialPose'})
+            if initial is not None:payload['initialPose']=initial
+            return await capture().json('POST', payload=payload)
 
         @server.tool()
         async def capture_status(capture_id_value: str) -> dict[str, object]:

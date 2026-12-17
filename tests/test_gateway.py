@@ -6,6 +6,8 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from motion_api.server import app
+from motion_api.pose import ARDY_BONES
+VALID_POSE={"rotations":{b:[0,0,0,1] for b in ARDY_BONES},"hipsOffset":[0,0,0]}
 
 G = "/v1/motions/generations"
 R = "/v1/motions/descriptions"
@@ -80,7 +82,7 @@ def test_gen(api):
         data = json.loads(r.content)
         assert data["planner"] == "none" and data["engine"] == "ardy"
         assert data["steps"] == 4 and data["prompt"] == "wave"
-        assert data["initialPose"] == {"a": 1}
+        assert data["initialPose"] == VALID_POSE
         if data["stream"]:
             return httpx.Response(
                 200,
@@ -89,7 +91,7 @@ def test_gen(api):
         return httpx.Response(200, content=b"glTF123")
 
     mock(handle)
-    args = dict(input="wave", steps=4, initialPose={"a": 1})
+    args = dict(input="wave", steps=4, initialPose=VALID_POSE)
     assert api.post(G, json=args).content == b"glTF123"
     text = api.post(G, json=dict(args, stream=True)).text
     assert text.count("data: ") == 4 and text.endswith("[DONE]\n\n")

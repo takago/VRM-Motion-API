@@ -53,7 +53,7 @@ class Access:
             return await self.app(scope, receive, secure)
         # Native camera and voice clients authenticate the handshake.
         # The same-origin browser UI can instead authenticate its first message.
-        if ws and (CAMERA_PATH.fullmatch(scope["path"]) or scope["path"] == "/v1/motions/voice/live"):
+        if ws and (CAMERA_PATH.fullmatch(scope["path"]) or scope["path"] in ("/v1/motions/voice/live", "/v1/motions/poses/realtime")):
             if websocket_auth_mode(headers, scope["app"].state.auth) is None:
                 return await send({"type": "websocket.close", "code": 1008})
             return await self.app(scope, receive, send)

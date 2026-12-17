@@ -27,6 +27,8 @@ class CaptureStart(BaseModel):
     record: StrictBool = True
     max_duration: float = Field(300, ge=0, le=600)
     preview: StrictBool = True
+    initialPose: dict | None = None
+    session_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
 
 
 def capture_id(value):
@@ -147,7 +149,11 @@ def create_capture_router():
     async def start(body: CaptureStart, request: Request):
         if body.record and body.max_duration == 0:
             raise HTTPException(400, 'Unlimited capture requires record=false')
-        return await backend(request).json('POST', payload=body.model_dump())
+        from .pose import resolve
+        payload=body.model_dump(exclude={'session_id','initialPose'})
+        initial=resolve(getattr(request.app.state,'poses',None),body.initialPose,body.session_id)
+        if initial is not None:payload['initialPose']=initial
+        return await backend(request).json('POST', payload=payload)
 
     @router.get('/{id}')
     async def status(id: str, request: Request):

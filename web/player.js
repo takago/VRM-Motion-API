@@ -1,3 +1,4 @@
+import {samplePose, BODY22} from "./pose_wire.js";
 import * as T from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -263,11 +264,12 @@ export function createPlayer({isContinuous, hasCurrentDemo, onEnded}) {
       if (!vrm) return false;
       captureOwnsPlayer = true;
       play(false);
+      const previous=vrm.humanoid.getNormalizedPose();
       clearMixer();
+      vrm.humanoid.setNormalizedPose(previous);
       clip = action = animation = outgoing = null;
       // Reset normalized pose before taking the rest hip translation.
-      vrm.humanoid.resetNormalizedPose();
-      captureRest = vrm.humanoid.getNormalizedBoneNode('hips')?.position.clone();
+      captureRest = new T.Vector3().fromArray(vrm.humanoid.normalizedRestPose.hips.position);
       clearDownload();
       $("clipName").textContent = 'Live capture';
       $("seek").value = 0;
@@ -290,6 +292,24 @@ export function createPlayer({isContinuous, hasCurrentDemo, onEnded}) {
       }
     }
   return { setup, home, play, seek, avatar, readMotion, motion, showMotion, dispose,
+    samplePose(seq,time){return vrm?samplePose(vrm.humanoid,T.Vector3,seq,time):null;},
+    endpointPose(){
+      if(!vrm||!clip)return null;
+      // Evaluate tracks without seeking the live mixer (which would discard its fade).
+      const h=vrm.humanoid,rest=h.normalizedRestPose.hips.position;
+      const rotations=Object.fromEntries(BODY22.map(b=>[b,[0,0,0,1]]));
+      let hipsOffset=[0,0,0];
+      for(const b of BODY22){
+        const node=h.getNormalizedBoneNode(b);if(!node)continue;
+        const track=clip.tracks.find(t=>t.name===node.name+'.quaternion'||t.name===node.uuid+'.quaternion');
+        if(track)rotations[b]=Array.from(track.createInterpolant().evaluate(clip.duration));
+        if(b==='hips'){
+          const translation=clip.tracks.find(t=>t.name===node.name+'.position'||t.name===node.uuid+'.position');
+          if(translation)hipsOffset[1]=(translation.createInterpolant().evaluate(clip.duration)[1]-rest[1])*.9/rest[1];
+        }
+      }
+      return {rotations,hipsOffset};
+    },
     beginCapture, pose, endCapture() { captureOwnsPlayer = false; captureRest = null; },
     get ready() { return !!vrm; }, get blob() { return blob; }, get playing() { return playing; },
     togglePlay() { if (!clip) return; if (currentTime >= clip.duration) seek(0); play(!playing); },

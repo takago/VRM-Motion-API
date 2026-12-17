@@ -29,6 +29,8 @@ from .mcp_api import MotionStore, build_server
 from .capture import CaptureBackend, create_capture_router
 from .access import Access, error
 from .backend import Backend
+from .pose import resolve, ardy_pose
+from .pose_session import PoseSessions, router as pose_router
 from .video_env import read_video_env
 from .protocol import LIMIT, MODELS, GEN, REC
 from .transport import (UpstreamStream, close_response, lines_limited,
@@ -47,6 +49,7 @@ class Generate(BaseModel):
     low_latency: StrictBool | None = None
     continuous: StrictBool | None = None
     segments: list[dict] | None = None
+    session_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     initialPose: dict | None = None
     targetPose: dict | None = None
     waypoints: list[dict] | None = None
@@ -57,6 +60,7 @@ async def lifespan(app):
     key = os.getenv("MOTION_API_KEY", "").strip()
     if not key:
         raise RuntimeError("Set MOTION_API_KEY")
+    app.state.poses = PoseSessions()
     app.state.auth = f"Bearer {key}".encode()
     async with httpx.AsyncClient(
         timeout=httpx.Timeout(600, connect=5), trust_env=False
@@ -83,7 +87,7 @@ async def lifespan(app):
         ))
         # Separate optional backend so existing generation/recognition contracts stay intact.
         server = build_server(app.state.store, health, generate, recognize, Generate,
-                              capture=lambda: app.state.capture)
+                              capture=lambda: app.state.capture, poses=lambda: app.state.poses)
         app.state.mcp = server.streamable_http_app()
         async with server.session_manager.run():
             yield
@@ -223,8 +227,12 @@ async def generate(body: Generate):
     if not body.input.strip():
         raise HTTPException(422, "Empty input")
     payload = body.model_dump(
-        exclude_none=True, exclude={"model", "input", "response_format"}
+        exclude_none=True, exclude={"model", "input", "response_format", "session_id", "initialPose", "targetPose"}
     )
+    initial = resolve(getattr(app.state,"poses",None), body.initialPose, body.session_id)
+    target = resolve(None, body.targetPose, None)
+    if initial is not None: payload["initialPose"] = ardy_pose(initial)
+    if target is not None: payload["targetPose"] = ardy_pose(target)
     payload.update(
         prompt=body.input,
         engine="ardy",
@@ -240,6 +248,7 @@ from .voice import create_voice_router
 
 app.include_router(create_voice_router(generate, Generate))
 app.include_router(create_capture_router())
+app.include_router(pose_router)
 
 @app.post("/v1/motions/descriptions")
 async def describe(

@@ -176,7 +176,7 @@
         media=await cameraMedia(fps);await listDevices().catch(()=>{});
       }
       if(!active(s)){
-        const body={source,fps,chunk_duration:Number($('captureChunk').value),root_motion:$('captureRoot').checked,record:$('captureRecord').checked,max_duration:Number($('captureDuration').value),preview:true};
+        const body={source,fps,chunk_duration:Number($('captureChunk').value),root_motion:$('captureRoot').checked,record:$('captureRecord').checked,max_duration:Number($('captureDuration').value),preview:true,...(studio.poseFields?.()||{})};
         s=await json('',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(10000)});
       }
       render(s);
