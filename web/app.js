@@ -9,6 +9,30 @@ installIcons();
 const stage = $("stage"), connection = createAPI(() => stopVoice(), loadDefaults), api = connection.api;
 let loading = false, busy = false, controller, captureOwnsPlayer = false;
 let voiceSession = null;
+let behaviorMode='off',behaviorPolicy='',behaviorRevision=0,behaviorMotion=null,behaviorLoading=false;
+function behaviorEnded(status='finished'){
+  if(behaviorMotion){poseSession.ackBehavior(behaviorMotion,status);behaviorMotion=null;}
+}
+function stopBehavior(){
+  behaviorRevision++;
+  if(behaviorMotion){player.play(false);behaviorEnded('stopped');}
+}
+function manualBehavior(){stopBehavior();behaviorMode='off';$('behaviorMode').value='off';$('behaviorStatus').textContent='手動操作';}
+function behaviorState(){return {type:'behavior_state',mode:behaviorMode,policy:behaviorPolicy,revision:behaviorRevision,busy:busy||loading||!!voiceSession||captureOwnsPlayer||player.playing||behaviorLoading||!!behaviorMotion};}
+async function onBehavior(e){
+  if(behaviorMode==='off'||e.revision!==behaviorRevision||behaviorState().busy){poseSession.ackBehavior(e,'rejected');return;}
+  const sid=poseSession.sessionId();behaviorLoading=true;
+  try{
+    if(typeof e.vrma!=='string'||e.vrma.length>12*1024*1024)throw Error('VRMA size');
+    const bytes=Uint8Array.from(atob(e.vrma),c=>c.charCodeAt(0));
+    const file=new File([bytes],'behavior.vrma',{type:'model/gltf-binary'}),anim=await player.readMotion(file);
+    if(e.revision!==behaviorRevision||!sid||sid!==poseSession.sessionId()||busy||loading||voiceSession||captureOwnsPlayer||player.playing||behaviorMode==='off')throw Error('superseded');
+    player.setLoop(false);$('loop').setAttribute('aria-pressed','false');behaviorMotion=e;player.showMotion(file,anim,true);
+    $('behaviorStatus').textContent=(e.goal?e.goal+'：':'')+e.prompt;
+  }catch{if(behaviorMotion===e)behaviorMotion=null;poseSession.ackBehavior(e,'rejected');}
+  finally{behaviorLoading=false;}
+}
+
 async function loadDefaults(){
   try{const v=await (await api("/v1/motions/defaults",{signal:AbortSignal.timeout(4000)})).json();
     for(const [id,key] of [["steps","steps"],["duration","duration"],["captureFPS","capture_fps"],["captureChunk","capture_chunk_duration"]])if(v[key]!=null)$(id).value=v[key];
@@ -18,9 +42,9 @@ async function loadDefaults(){
 const player = createPlayer({
   isContinuous: () => !!continuous.session,
   hasCurrentDemo: () => continuous.session?.current != null,
-  onEnded: () => continuous.ended(),
+  onEnded: () => {if(behaviorMotion)behaviorEnded();else if(continuous.session)continuous.ended();},
 });
-const poseSession=new PoseSession({authenticated:connection.authenticated,authenticate:connection.cameraAuth,sample:player.samplePose,recognize:()=>$("poseRecognition").checked,onCaption:text=>$("poseCaption").textContent=text,onStatus:text=>$("poseStatus").textContent=text});
+const poseSession=new PoseSession({authenticated:connection.authenticated,authenticate:connection.cameraAuth,sample:player.samplePose,recognize:()=>$("poseRecognition").checked,onCaption:text=>$("poseCaption").textContent=text,onStatus:text=>$("poseStatus").textContent=text,behaviorState,onBehavior,onDisconnect:stopBehavior});
 const continuous = new ContinuousDemo({
   chooseNext: randomChoice,
   generate: (index, signal) => generateFile(choices[index][1], signal, choices[index][0] + ".vrma"),
@@ -42,6 +66,7 @@ function startDemo(first = randomChoice()) {
   if (!player.ready || busy || loading || voiceSession) return;
   if (!validSettings()) return msg("生成条件を確認してください", true);
   player.play(false);
+  manualBehavior();
   busy = true;
   $("shuffle").textContent = "連続生成を停止";
   continuous.start(first);
@@ -76,6 +101,7 @@ function lock() {
 }
 async function local(fn) {
   if (loading || busy || voiceSession) return;
+  manualBehavior();
   loading = true;
   lock();
   msg("");
@@ -91,10 +117,10 @@ async function local(fn) {
   }
 }
 $("home").onclick = player.home;
-$("play").onclick = player.togglePlay;
-$("rewind").onclick = () => player.seek(0);
-$("loop").onclick = () => $("loop").setAttribute("aria-pressed", player.toggleLoop());
-$("seek").oninput = (e) => player.seek(Number(e.target.value));
+$("play").onclick = () => {if(behaviorMotion||behaviorLoading){manualBehavior();return;}manualBehavior();player.togglePlay();};
+$("rewind").onclick = () => {manualBehavior();player.seek(0);};
+$("loop").onclick = () => {manualBehavior();$("loop").setAttribute("aria-pressed", player.toggleLoop());};
+$("seek").oninput = (e) => {manualBehavior();player.seek(Number(e.target.value));};
 $("open").onclick = () => $("vrma").click();
 $("avatar").onclick = () => $("choose").showModal();
 $("userModel").onclick = () => {
@@ -237,6 +263,7 @@ async function run(isGen) {
     return;
   }
   const stream = $("stream").checked;
+  manualBehavior();
   busy = true;
   lock();
   controller = new AbortController();
@@ -318,6 +345,7 @@ function startVoice() {
   if (!player.ready || busy || loading || !validSettings()) return;
   const threshold=Number($('voiceThreshold').value);
   if (!Number.isFinite(threshold) || threshold<0.1 || threshold>0.95) return msg('発声検出閾値を確認してください',true);
+  manualBehavior();
   const session={abort:new AbortController(),queue:[],running:false,job:null};
   voiceSession=session; lock(); voiceState('マイク接続中…');
   voiceListen({signal:session.abort.signal, authenticate:connection.cameraAuth, threshold,
@@ -334,6 +362,7 @@ async function runVoice(file,session=null) {
   if (session ? voiceSession!==session : !!voiceSession) return;
   if (!connection.authenticated()) {if(session)stopVoice();else $('connect').click();return;}
   if (!player.ready || busy || loading || !validSettings()) return;
+  manualBehavior();
   busy=true; controller=new AbortController(); const job=controller, signal=job.signal;
   if(session) session.job=job;
   lock(); $('voiceTranscript').textContent='';
@@ -362,6 +391,14 @@ $('voiceFile').onchange=e=>{const file=e.target.files[0];e.target.value='';if(fi
 $("generate").onclick = () => run(true);
 $("describe").onclick = () => run(false);
 $("stop").onclick = () => controller?.abort();
+$('behaviorApply').onclick=()=>{
+  const mode=$('behaviorMode').value;
+  if(mode!=='off'&&(!connection.authenticated()||!player.ready||busy||loading||voiceSession||captureOwnsPlayer)){msg('接続・モデル・動作状態を確認してください',true);return;}
+  stopBehavior();behaviorMode=mode;behaviorPolicy=$('behaviorPolicy').value.trim();
+  if(mode!=='off'){$('poseRecognition').checked=true;player.play(false);}
+  $('behaviorStatus').textContent=mode==='off'?'OFF':'Engineの認識・計画待ち';
+};
+$('poseRecognition').addEventListener('change',()=>{if(!$('poseRecognition').checked)manualBehavior();});
 local(async () => {
   player.setup();
   await (poseSession.close(),player.avatar(await (await fetch("/ui/milo.vrm")).blob()));
@@ -379,7 +416,7 @@ window.motionCaptureStudio = {
   poseFields:()=>poseSession.fields(),
   begin() {
     if (!player.ready || loading || busy || voiceSession || !player.beginCapture()) return false;
-    captureOwnsPlayer = busy = true;
+    manualBehavior();captureOwnsPlayer = busy = true;
     lock();
     $("stop").hidden = true;
     for (const id of ["loop", "play", "seek", "rewind", "speed"]) $(id).disabled = true;

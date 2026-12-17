@@ -11,6 +11,7 @@ from .pose import frame, BONES
 from .capture import websocket_auth_mode
 from .protocol import REC, MODELS
 from .transport import close_response, read_limited
+from .behavior import Behavior
 
 FPS=20
 PATH='/v1/motions/poses/realtime'
@@ -49,7 +50,7 @@ class PoseSessions:
         if not s or not s.frames or time.monotonic()-s.arrival>1:raise HTTPException(409,'Pose session absent or stale')
         p=s.frames[-1];return {k:p[k] for k in ('rotations','hipsOffset')}
 
-async def recognize_loop(ws,s,backend,window,hop,model,output_language=None):
+async def recognize_loop(ws,s,backend,window,hop,model,output_language=None,behavior=None):
     last=-float('inf')
     while True:
         await s.changed.wait(); s.changed.clear()
@@ -60,6 +61,7 @@ async def recognize_loop(ws,s,backend,window,hop,model,output_language=None):
             response=await backend.post('/v1/motions/describe-poses',json={'positions':positions,'detailed':MODELS[model]=='m2dt'})
             try: result=json.loads(await read_limited(response,2*1024**2))
             finally: await close_response(response)
+            if behavior is not None:behavior.caption=(end,end-window,result['text'])
             event={'type':'caption','start':end-window,'end':end,'text':result['text'],'model':model}
             from .settings import current
             target=output_language or current()['OUTPUT_LANGUAGE']
@@ -73,7 +75,7 @@ router=APIRouter()
 async def pose_socket(ws:WebSocket):
     mode=websocket_auth_mode(ws.headers,ws.app.state.auth)
     if mode is None: return await ws.close(1008)
-    await ws.accept(); s=None; worker=None
+    await ws.accept(); s=None; worker=None; behavior=None; behavior_task=None
     try:
         raw=await asyncio.wait_for(ws.receive_text(),5)
         if len(raw)>4096:raise ValueError('Handshake too large')
@@ -87,12 +89,21 @@ async def pose_socket(ws:WebSocket):
         recognize=hello.get('recognize',False); window=hello.get('window',float(config['RECOGNITION_WINDOW']));hop=hello.get('hop',float(config['RECOGNITION_HOP']));model=hello.get('model','mg-motionllm-m2t')
         if not isinstance(model,str) or type(recognize) is not bool or type(window) not in (int,float) or type(hop) not in (int,float) or not .2<=hop<=window<=9.8 or abs(window*20-round(window*20))>1e-6 or model not in MODELS:raise ValueError('Invalid recognition settings')
         s=ws.app.state.poses.open()
-        await ws.send_json({'type':'ready','version':1,'session_id':s.id,'bones':BONES})
-        if recognize:worker=asyncio.create_task(recognize_loop(ws,s,ws.app.state.backends[REC],window,hop,model,output_language))
+        await ws.send_json({'type':'ready','version':1,'session_id':s.id,'bones':BONES,'features':['behavior-v1']})
+        if recognize:
+            behavior=Behavior(ws,s,window)
+            behavior_task=asyncio.create_task(behavior.tick())
+            worker=asyncio.create_task(recognize_loop(ws,s,ws.app.state.backends[REC],window,hop,model,output_language,behavior))
         while True:
             raw=await asyncio.wait_for(ws.receive_text(),5)
             if len(raw)>32768:raise ValueError('Pose frame too large')
-            s.add(json.loads(raw))
+            event=json.loads(raw)
+            if isinstance(event,dict) and event.get('type') in ('behavior_state','behavior_ack'):
+                if behavior is not None:
+                    if event['type']=='behavior_state':behavior.state(event)
+                    else:behavior.ack(event)
+                continue
+            s.add(event)
             # First frame ACK: clients must not use a session before data arrived.
             if len(s.frames)==1 or time.monotonic()-s.ack>=.25:
                 s.ack=time.monotonic();await ws.send_json({'type':'pose_ready','session_id':s.id,'seq':s.frames[-1]['seq'],'time':s.frames[-1]['time']})
@@ -101,6 +112,9 @@ async def pose_socket(ws:WebSocket):
         try:await ws.close(1008)
         except RuntimeError:pass
     finally:
+        if behavior_task:
+            behavior_task.cancel();await asyncio.gather(behavior_task,return_exceptions=True)
+        if behavior:await behavior.close()
         if s:ws.app.state.poses.sessions.pop(s.id,None)
         if worker:
             worker.cancel();await asyncio.gather(worker,return_exceptions=True)

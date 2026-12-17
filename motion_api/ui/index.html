@@ -167,6 +167,9 @@
               ><button id="describe">解析する</button>
             </div>
             <div><label><input type="checkbox" id="poseRecognition"> 連続動作認識</label> <span id="poseStatus">姿勢接続待ち</span><p id="poseCaption" aria-live="polite"></p></div>
+            <div class="options"><label for="behaviorMode">自律動作</label><select id="behaviorMode"><option value="off">OFF</option><option value="recovery">立位復帰</option><option value="autonomous">行動指針</option></select></div>
+            <label for="behaviorPolicy">行動指針（Engine既定値を使う場合は空欄）</label><input id="behaviorPolicy" maxlength="2000" placeholder="散歩していて" />
+            <button id="behaviorApply" type="button">行動指針を適用</button><p id="behaviorStatus" aria-live="polite"></p>
             <div id="result" aria-live="polite">
               再生する動作を英文で説明します．
             </div>

@@ -175,3 +175,7 @@ Motion Studio の「統合設定」から共通 LLM/ASR，言語，生成・認�
 - 既存の各バックエンド単独利用は維持します．翻訳はEngine経由で一元実行し，モデル固有のAPIそのものは変更していません．
 
 管理API: `GET/PATCH /v1/motions/settings`（PATCH: `{revision, changes}`），`POST /v1/motions/settings/test/LLM` / `ASR`（保存済み `/models` の疎通），`GET /v1/motions/settings/status`．通常APIの `GET /v1/motions/defaults` は秘密情報を含みません．管理設定ファイルや生成ComposeをGitに登録しないでください．設定APIは単一のEngineプロセスを前提とします．
+
+### 自律モーション（開発版）
+
+Motion LLM と VRMA-to-Text によるセッション単位の自律行動，立位復帰，行動指針を追加しました．初期状態は OFF です．[通信仕様と Studio の使用方法](docs/behavior-v1.md) を参照してください．

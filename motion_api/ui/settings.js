@@ -1,7 +1,8 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const schema={
- '共通設定':[['LANGUAGE','入力言語（auto=自動判定）'],['OUTPUT_LANGUAGE','認識・表示言語'],['LLM_BASE_URL','LLM API Base URL'],['LLM_MODEL','LLMモデル'],['LLM_API_KEY','LLM APIキー'],['LLM_TIMEOUT','LLMタイムアウト（秒）'],['LLM_RETRIES','音声解釈LLM再試行数'],['LLM_REASONING_EFFORT','Reasoning effort'],['ASR_BASE_URL','ASR API Base URL'],['ASR_MODEL','ASRモデル'],['ASR_API_KEY','ASR APIキー'],['ASR_LANGUAGE','ASR入力言語'],['ASR_TIMEOUT','ASRタイムアウト（秒）'],['ASR_RETRIES','ASR再試行数']],
+ '共通設定':[['LANGUAGE','入力言語（auto=自動判定）'],['OUTPUT_LANGUAGE','認識・表示言語'],['LLM_BASE_URL','Motion LLM API Base URL'],['LLM_MODEL','Motion LLMモデル'],['LLM_API_KEY','Motion LLM APIキー'],['LLM_TIMEOUT','LLMタイムアウト（秒）'],['LLM_RETRIES','音声解釈LLM再試行数'],['LLM_REASONING_EFFORT','Reasoning effort'],['ASR_BASE_URL','ASR API Base URL'],['ASR_MODEL','ASRモデル'],['ASR_API_KEY','ASR APIキー'],['ASR_LANGUAGE','ASR入力言語'],['ASR_TIMEOUT','ASRタイムアウト（秒）'],['ASR_RETRIES','ASR再試行数']],
+ '自律モーション':[['BEHAVIOR_DEFAULT_POLICY','既定の行動指針（クライアントの指定を優先）']],
  'Text-to-VRMA':[['TEXT_TO_VRMA_URL','生成サービスURL（再起動）'],['TEXT_TO_MOTION_API_TOKEN','生成サービスキー（再起動）'],['GENERATION_STEPS','標準生成ステップ（空欄=従来値）'],['GENERATION_DURATION','標準生成秒数（空欄=従来値）']],
  'Voice-to-VRMA':[['VOICE_ENABLED','有効（0/1）'],['VOICE_DURATION','標準生成秒数'],['LLM_COMMAND_ONLY','明示的な指示のみ（0/1）'],['LLM_JSON_MODE','JSONモード（0/1）']],
  'Video-to-VRMA':[['VIDEO_ENABLED','有効（0/1/空欄=従来方式，再起動）'],['VIDEO_TO_VRMA_URL','映像サービスURL（再起動）'],['CAPTURE_API_KEY','映像サービスキー（再起動）'],['CAPTURE_FPS','標準FPS'],['CAPTURE_ROOT_MOTION','標準Root Motion（0/1）'],['CAPTURE_CHUNK_DURATION','標準チャンク秒数'],['CAPTURE_MODEL','InstantHMRモデル（起動時）'],['CAPTURE_DETECTOR','検出モデル（起動時）'],['CAPTURE_STRIDE','検出Stride（起動時）'],['CAPTURE_DEVICE','推論デバイス（起動時）'],['CAPTURE_FIT','Fit（0/1，起動時）'],['CAPTURE_MAX_PERSONS','最大人数（起動時）'],['CAPTURE_DEPTH_INTERVAL','深度確認間隔（起動時）'],['CAPTURE_SWITCH_DELAY','対象切替待機（起動時）'],['CAPTURE_DEPTH_MARGIN','深度マージン（起動時）'],['CAPTURE_LOST_TIMEOUT','対象喪失タイムアウト（起動時）']],

@@ -7,7 +7,7 @@ from .voice_env import read_voice_env
 
 # Defaults are intentionally compatible with existing API users.
 DEFAULTS = dict(LANGUAGE='auto', OUTPUT_LANGUAGE='en', GENERATION_STEPS='4', GENERATION_DURATION='',
-    RECOGNITION_WINDOW='4', RECOGNITION_HOP='2', CAPTURE_FPS='30', CAPTURE_ROOT_MOTION='0',
+    BEHAVIOR_DEFAULT_POLICY='Spend time naturally with coherent, varied actions and pauses. Do not assume any objects or surroundings.', RECOGNITION_WINDOW='4', RECOGNITION_HOP='2', CAPTURE_FPS='30', CAPTURE_ROOT_MOTION='0',
     CAPTURE_CHUNK_DURATION='0.5', VOICE_ENABLED='0', VOICE_DURATION='4',
     ASR_BASE_URL='', ASR_MODEL='whisper', ASR_API_KEY='', ASR_LANGUAGE='auto', ASR_TIMEOUT='60', ASR_RETRIES='2',
     LLM_BASE_URL='', LLM_MODEL='gemma4', LLM_API_KEY='', LLM_TIMEOUT='60', LLM_RETRIES='2',
@@ -46,6 +46,7 @@ def validate(values):
         if empty and values[k]=='':return
         if not lo<=cast(values[k])<=hi:raise ValueError('Invalid numeric setting')
     num('GENERATION_STEPS',1,10,int,True);num('GENERATION_DURATION',1,60,float,True)
+    if not 1<=len(values['BEHAVIOR_DEFAULT_POLICY'].strip())<=2000:raise ValueError('Invalid behavior policy')
     num('RECOGNITION_WINDOW',.2,9.8);num('RECOGNITION_HOP',.2,float(values['RECOGNITION_WINDOW']))
     if abs(float(values['RECOGNITION_WINDOW'])*20-round(float(values['RECOGNITION_WINDOW'])*20))>1e-6:raise ValueError('Window must align to 20 FPS')
     num('CAPTURE_FPS',5,60,int);num('CAPTURE_CHUNK_DURATION',.1,5)

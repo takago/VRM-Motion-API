@@ -122,7 +122,7 @@ export function createPlayer({isContinuous, hasCurrentDemo, onEnded}) {
           }
         }
         seek(next);
-        if (isContinuous() && !playing) onEnded();
+        if (!playing) onEnded();
       }
       if (vrm) {
         vrm.update(dt);
@@ -313,6 +313,7 @@ export function createPlayer({isContinuous, hasCurrentDemo, onEnded}) {
     beginCapture, pose, endCapture() { captureOwnsPlayer = false; captureRest = null; },
     get ready() { return !!vrm; }, get blob() { return blob; }, get playing() { return playing; },
     togglePlay() { if (!clip) return; if (currentTime >= clip.duration) seek(0); play(!playing); },
+    setLoop(value) { loop=!!value; return loop; },
     toggleLoop() { return (loop = !loop); },
   };
 }
