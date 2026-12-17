@@ -19,6 +19,14 @@ function stopBehavior(){
 }
 function manualBehavior(){stopBehavior();behaviorMode='off';$('behaviorMode').value='off';$('behaviorStatus').textContent='手動操作';}
 function behaviorState(){return {type:'behavior_state',mode:behaviorMode,policy:behaviorPolicy,revision:behaviorRevision,busy:busy||loading||!!voiceSession||captureOwnsPlayer||player.playing||behaviorLoading||!!behaviorMotion};}
+function onBehaviorStatus(e){
+  if(behaviorMode==='off'){if(e.type==='recognition_error')$('poseStatus').textContent='認識：'+e.detail;return;}
+  if(e.revision!=null&&e.revision!==behaviorRevision)return;
+  const labels={busy:'他の動作の終了待ち',pose:'新しい姿勢データ待ち',recognition:'動作認識待ち',stale_recognition:'認識結果が古いため再認識待ち',planning:'Motion LLMで行動を計画中',generation:'モーション生成中',waiting:'待機中',playback:'再生・完了通知待ち'};
+  if(e.type==='recognition_error')$('behaviorStatus').textContent='動作認識エラー：'+e.detail;
+  else if(e.type==='behavior_error')$('behaviorStatus').textContent=(labels[e.stage]||e.stage)+'：'+e.detail;
+  else if(e.stage!=='playback')$('behaviorStatus').textContent=(labels[e.stage]||e.stage)+(e.stage==='waiting'?'（'+e.detail+'秒）':'');
+}
 async function onBehavior(e){
   if(behaviorMode==='off'||e.revision!==behaviorRevision||behaviorState().busy){poseSession.ackBehavior(e,'rejected');return;}
   const sid=poseSession.sessionId();behaviorLoading=true;
@@ -29,7 +37,7 @@ async function onBehavior(e){
     if(e.revision!==behaviorRevision||!sid||sid!==poseSession.sessionId()||busy||loading||voiceSession||captureOwnsPlayer||player.playing||behaviorMode==='off')throw Error('superseded');
     player.setLoop(false);$('loop').setAttribute('aria-pressed','false');behaviorMotion=e;player.showMotion(file,anim,true);
     $('behaviorStatus').textContent=(e.goal?e.goal+'：':'')+e.prompt;
-  }catch{if(behaviorMotion===e)behaviorMotion=null;poseSession.ackBehavior(e,'rejected');}
+  }catch(err){if(behaviorMotion===e)behaviorMotion=null;poseSession.ackBehavior(e,'rejected');if(e.revision===behaviorRevision)$('behaviorStatus').textContent='再生できませんでした：'+err.message;}
   finally{behaviorLoading=false;}
 }
 
@@ -44,7 +52,7 @@ const player = createPlayer({
   hasCurrentDemo: () => continuous.session?.current != null,
   onEnded: () => {if(behaviorMotion)behaviorEnded();else if(continuous.session)continuous.ended();},
 });
-const poseSession=new PoseSession({authenticated:connection.authenticated,authenticate:connection.cameraAuth,sample:player.samplePose,recognize:()=>$("poseRecognition").checked,onCaption:text=>$("poseCaption").textContent=text,onStatus:text=>$("poseStatus").textContent=text,behaviorState,onBehavior,onDisconnect:stopBehavior});
+const poseSession=new PoseSession({authenticated:connection.authenticated,authenticate:connection.cameraAuth,sample:player.samplePose,recognize:()=>$("poseRecognition").checked,onCaption:text=>$("poseCaption").textContent=text,onStatus:text=>$("poseStatus").textContent=text,behaviorState,onBehavior,onBehaviorStatus,onDisconnect:stopBehavior});
 const continuous = new ContinuousDemo({
   chooseNext: randomChoice,
   generate: (index, signal) => generateFile(choices[index][1], signal, choices[index][0] + ".vrma"),

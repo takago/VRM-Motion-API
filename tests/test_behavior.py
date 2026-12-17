@@ -48,7 +48,7 @@ def test_interrupt_and_wait(monkeypatch):
             b.state({'mode':'off','policy':'','revision':2,'busy':True})
             return behavior.decision({'action':'move','prompt':'wave'})
         monkeypatch.setattr(behavior,'plan',interrupted)
-        await b.run(1,'standing');backend.post.assert_not_called();ws.send_json.assert_not_called()
+        await b.run(1,'standing');backend.post.assert_not_called();assert all(c.args[0]['type']!='behavior_motion' for c in ws.send_json.call_args_list)
         b.state({'mode':'recovery','policy':'','revision':3,'busy':False})
         planner=AsyncMock(return_value=behavior.decision({'action':'wait','goal':'standing'}))
         monkeypatch.setattr(behavior,'plan',planner)
@@ -88,3 +88,27 @@ def test_pose_socket_behavior_round_trip(monkeypatch):
             else:pytest.fail('No generated motion')
             assert e['prompt']=='wave' and e['revision']==1
             ws.send_json({'type':'behavior_ack','id':e['id'],'revision':1,'status':'finished'})
+
+
+def test_slow_recognition_while_idle():
+    b,_,_=context()
+    b.idle_since=1.0
+    b.session.frames[-1]['time']=15.0
+    b.caption=(5.0,1.0,'standing still')
+    assert b.caption_state() is None
+    b.caption=(5.0,.5,'standing still')
+    assert b.caption_state()=='recognition'
+    b.caption=(5.0,1.0,'standing still')
+    b.session.frames[-1]['time']=36.0
+    assert b.caption_state()=='stale_recognition'
+
+def test_planning_failure_reports_stage(monkeypatch):
+    async def run():
+        b,backend,ws=context()
+        monkeypatch.setattr(behavior,'plan',AsyncMock(side_effect=ValueError('private detail')))
+        await b.run(1,'standing')
+        event=ws.send_json.call_args.args[0]
+        assert event['type']=='behavior_error' and event['stage']=='planning'
+        assert 'private detail' not in event['detail']
+        backend.post.assert_not_called()
+    asyncio.run(run())

@@ -103,7 +103,12 @@ async def pose_socket(ws:WebSocket):
                     if event['type']=='behavior_state':behavior.state(event)
                     else:behavior.ack(event)
                 continue
+            previous_time = s.frames[-1]['time'] if s.frames else None
             s.add(event)
+            if behavior is not None and previous_time is not None and len(s.frames)==1:
+                behavior.caption = None
+                behavior.idle_since = None
+                if behavior.worker and not behavior.worker.done(): behavior.worker.cancel()
             # First frame ACK: clients must not use a session before data arrived.
             if len(s.frames)==1 or time.monotonic()-s.ack>=.25:
                 s.ack=time.monotonic();await ws.send_json({'type':'pose_ready','session_id':s.id,'seq':s.frames[-1]['seq'],'time':s.frames[-1]['time']})
