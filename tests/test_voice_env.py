@@ -68,7 +68,7 @@ def test_compose_voice_variables_only_api():
     assert all(not expected.intersection(s.get('environment',{})) for k,s in services.items() if k != 'motion-api')
     api = services['motion-api']
     assert api['environment']['SSL_CERT_FILE'] == '/etc/ssl/certs/ca-certificates.crt'
-    assert api['volumes'] == [{
+    assert api['volumes'] == ['motion-settings:/var/lib/motion-engine',{
         'type': 'bind', 'source': '${MOTION_CA_CERT_FILE:-/etc/ssl/certs/ca-certificates.crt}',
         'target': '/etc/ssl/certs/ca-certificates.crt', 'read_only': True,
         'bind': {'create_host_path': False}}]

@@ -49,7 +49,7 @@ class PoseSessions:
         if not s or not s.frames or time.monotonic()-s.arrival>1:raise HTTPException(409,'Pose session absent or stale')
         p=s.frames[-1];return {k:p[k] for k in ('rotations','hipsOffset')}
 
-async def recognize_loop(ws,s,backend,window,hop,model):
+async def recognize_loop(ws,s,backend,window,hop,model,output_language=None):
     last=-float('inf')
     while True:
         await s.changed.wait(); s.changed.clear()
@@ -60,7 +60,11 @@ async def recognize_loop(ws,s,backend,window,hop,model):
             response=await backend.post('/v1/motions/describe-poses',json={'positions':positions,'detailed':MODELS[model]=='m2dt'})
             try: result=json.loads(await read_limited(response,2*1024**2))
             finally: await close_response(response)
-            await ws.send_json({'type':'caption','start':end-window,'end':end,'text':result['text'],'model':model})
+            event={'type':'caption','start':end-window,'end':end,'text':result['text'],'model':model}
+            from .settings import current
+            target=output_language or current()['OUTPUT_LANGUAGE']
+            if target!='en':event=await ws.app.state.languages.caption(event,target)
+            await ws.send_json(event)
         except (HTTPException,ValueError,KeyError,httpx.HTTPError) as e:
             await ws.send_json({'type':'recognition_error','detail':getattr(e,'detail','Invalid recognition response')})
 
@@ -76,11 +80,15 @@ async def pose_socket(ws:WebSocket):
         hello=json.loads(raw)
         if not isinstance(hello,dict) or hello.get('type')!='start' or hello.get('version')!=1:raise ValueError('Expected pose protocol version 1')
         if mode=='browser' and not hmac.compare_digest(('Bearer '+str(hello.get('api_key',''))).encode(),ws.app.state.auth):raise ValueError('Invalid API key')
-        recognize=hello.get('recognize',False); window=hello.get('window',4);hop=hello.get('hop',2);model=hello.get('model','mg-motionllm-m2t')
+        from .settings import current, language
+        config=current()
+        try:output_language=language(hello['output_language'],output=True) if 'output_language' in hello else None
+        except HTTPException:raise ValueError('Invalid output language') from None
+        recognize=hello.get('recognize',False); window=hello.get('window',float(config['RECOGNITION_WINDOW']));hop=hello.get('hop',float(config['RECOGNITION_HOP']));model=hello.get('model','mg-motionllm-m2t')
         if not isinstance(model,str) or type(recognize) is not bool or type(window) not in (int,float) or type(hop) not in (int,float) or not .2<=hop<=window<=9.8 or abs(window*20-round(window*20))>1e-6 or model not in MODELS:raise ValueError('Invalid recognition settings')
         s=ws.app.state.poses.open()
         await ws.send_json({'type':'ready','version':1,'session_id':s.id,'bones':BONES})
-        if recognize:worker=asyncio.create_task(recognize_loop(ws,s,ws.app.state.backends[REC],window,hop,model))
+        if recognize:worker=asyncio.create_task(recognize_loop(ws,s,ws.app.state.backends[REC],window,hop,model,output_language))
         while True:
             raw=await asyncio.wait_for(ws.receive_text(),5)
             if len(raw)>32768:raise ValueError('Pose frame too large')

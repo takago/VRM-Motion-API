@@ -113,3 +113,7 @@ Third-party models and dependencies retain their own licenses. The default captu
 ## v0.11.0: shared pose sessions (development)
 
 Clients can publish actual avatar poses over `WS /v1/motions/poses/realtime`. Generation and capture can reference the latest live pose with `session_id`; explicit `initialPose` takes precedence. Optional continuous captioning uses pose history directly without serializing VRMA files. See [protocol v1](docs/pose-stream-v1.md). Existing file APIs remain available.
+
+## v0.12.0 — managed settings and multilingual motion
+
+The new Settings link in Motion Studio manages shared LLM/ASR, languages, backend connections, and motion defaults. Set a separate `MOTION_ADMIN_KEY` (never reuse the motion key). Settings are stored in a private persistent volume; read responses never return API keys. Use HTTPS or localhost. Set `OUTPUT_LANGUAGE=ja` or another supported language, and configure an OpenAI-compatible LLM. Request language overrides take precedence. The Engine translates model-facing prompts and user-facing captions; standalone model APIs remain compatible. Model startup settings are exported via host-side `make apply-settings` and applied on the next normal Compose deployment, without exposing the Docker socket. See the Japanese README for setup details.

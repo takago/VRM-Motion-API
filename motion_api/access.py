@@ -58,12 +58,17 @@ class Access:
                 return await send({"type": "websocket.close", "code": 1008})
             return await self.app(scope, receive, send)
         if scope["path"] != "/livez":
-            expected = scope["app"].state.auth
+            settings_path = scope["path"] == "/v1/motions/settings" or scope["path"].startswith("/v1/motions/settings/")
+            if settings_path:
+                admin = scope["app"].state.settings.admin
+                if not admin:return await error(503,"Administration disabled")(scope,receive,send)
+                expected = ("Bearer " + admin).encode()
+            else:expected = scope["app"].state.auth
             bearer = hmac.compare_digest(
                 headers.get("authorization", "").encode(), expected
             )
             if not bearer and (
-                ws or not scope["app"].state.store.authorized_download(scope)
+                settings_path or ws or not scope["app"].state.store.authorized_download(scope)
             ):
                 if ws:
                     return await send({"type": "websocket.close", "code": 1008})

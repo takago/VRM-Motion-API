@@ -1,4 +1,4 @@
-COMPOSE = docker compose -f compose.yaml $(if $(filter 1,$(GPU)),-f compose.gpu.yaml)
+COMPOSE = docker compose -f compose.yaml $(if $(filter 1,$(GPU)),-f compose.gpu.yaml) $(if $(wildcard .motion-managed.compose.json),-f .motion-managed.compose.json)
 ALL = $(COMPOSE) --profile generation --profile recognition
 CAPTURE = VIDEO_ENABLED=1 $(COMPOSE) --profile capture
 EVERY = $(ALL) --profile capture
@@ -64,3 +64,12 @@ build-ui:
 	cd web && npm ci --no-audit --no-fund && npm run build:ui
 test-ui:
 	cd web && npm test
+
+.PHONY: apply-settings
+# Export trusted, allowlisted startup settings from the running API. No Docker socket in the web service.
+apply-settings:
+	@set -eu; umask 077; tmp=$$(mktemp .motion-managed.XXXXXX); trap 'rm -f "$$tmp"' EXIT; \
+	  $(COMPOSE) exec -T motion-api python -m motion_api.settings export-compose > "$$tmp"; \
+	  python3 -c 'import json,sys; assert isinstance(json.load(open(sys.argv[1]))["services"],dict)' "$$tmp"; \
+	  mv "$$tmp" .motion-managed.compose.json; \
+	  echo 'Managed configuration saved; run your normal make up / make up-all (GPU=1 as applicable).'

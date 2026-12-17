@@ -6,3 +6,6 @@ __pycache__/
 models/
 node_modules/
 /voice-config/
+
+.motion-managed.compose.json
+.motion-managed.*

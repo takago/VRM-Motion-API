@@ -30,8 +30,10 @@ from .capture import CaptureBackend, create_capture_router
 from .access import Access, error
 from .backend import Backend
 from .pose import resolve, ardy_pose
+from .settings import Settings, activate, current, language, router as settings_router
+from .language import LanguageService
 from .pose_session import PoseSessions, router as pose_router
-from .video_env import read_video_env
+from .video_env import read_video_env, DEFAULT_URL
 from .protocol import LIMIT, MODELS, GEN, REC
 from .transport import (UpstreamStream, close_response, lines_limited,
                         read_limited, relay_pair)
@@ -50,6 +52,8 @@ class Generate(BaseModel):
     continuous: StrictBool | None = None
     segments: list[dict] | None = None
     session_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    language: str | None = None
+    output_language: str | None = None
     initialPose: dict | None = None
     targetPose: dict | None = None
     waypoints: list[dict] | None = None
@@ -60,6 +64,10 @@ async def lifespan(app):
     key = os.getenv("MOTION_API_KEY", "").strip()
     if not key:
         raise RuntimeError("Set MOTION_API_KEY")
+    app.state.settings = Settings()
+    activate(app.state.settings)
+    config = app.state.settings.startup
+    app.state.languages = LanguageService()
     app.state.poses = PoseSessions()
     app.state.auth = f"Bearer {key}".encode()
     async with httpx.AsyncClient(
@@ -70,27 +78,28 @@ async def lifespan(app):
                 "TEXT_TO_VRMA_URL",
                 "http://text-to-vrma:8787",
                 "TEXT_TO_MOTION_API_TOKEN",
-                client,
+                client, settings=config,
             ),
             REC: Backend(
                 "VRMA_TO_TEXT_URL",
                 "http://vrma-to-text:28002",
                 "VRMA_TO_TEXT_API_KEY",
-                client,
+                client, settings=config,
             ),
         }
         app.state.store = MotionStore(
             LIMIT, os.getenv("MOTION_PUBLIC_BASE_URL") or "http://127.0.0.1:28003"
         )
         app.state.capture = CaptureBackend(Backend(
-            "VIDEO_TO_VRMA_URL", "", "CAPTURE_API_KEY", client, url=read_video_env()
+            "VIDEO_TO_VRMA_URL", "", "CAPTURE_API_KEY", client, url=read_video_env(config), settings={**config, "CAPTURE_API_KEY": config["CAPTURE_API_KEY"] or (key if read_video_env(config)==DEFAULT_URL else "")}
         ))
         # Separate optional backend so existing generation/recognition contracts stay intact.
         server = build_server(app.state.store, health, generate, recognize, Generate,
                               capture=lambda: app.state.capture, poses=lambda: app.state.poses)
         app.state.mcp = server.streamable_http_app()
         async with server.session_manager.run():
-            yield
+            try:yield
+            finally:activate(None)
 
 
 app = FastAPI(
@@ -140,6 +149,12 @@ async def health():
     }
 
 
+@app.get("/v1/motions/defaults")
+async def defaults():
+    c=current()
+    return {"language":c["LANGUAGE"],"output_language":c["OUTPUT_LANGUAGE"],"steps":int(c["GENERATION_STEPS"]) if c["GENERATION_STEPS"] else None,"duration":float(c["GENERATION_DURATION"]) if c["GENERATION_DURATION"] else None,"window":float(c["RECOGNITION_WINDOW"]),"hop":float(c["RECOGNITION_HOP"]),"capture_fps":int(c["CAPTURE_FPS"]),"capture_chunk_duration":float(c["CAPTURE_CHUNK_DURATION"]),"capture_root_motion":c["CAPTURE_ROOT_MOTION"]=="1"}
+
+
 @app.get("/v1/models")
 async def models():
     data = await health()
@@ -157,7 +172,7 @@ def sse(obj):
     return "data: " + json.dumps(obj, ensure_ascii=False) + "\n\n"
 
 
-async def events(upstream, generation):
+async def events(upstream, generation, output_language=None):
     try:
         async for line in lines_limited(upstream):
             if not line.strip():
@@ -175,6 +190,8 @@ async def events(upstream, generation):
                 break
             if kind not in (("meta", "chunk", "final") if generation else ("caption",)):
                 raise ValueError()
+            if not generation and output_language and output_language != "en":
+                event = await app.state.languages.caption(event, output_language)
             yield sse(event)
             if kind == "final":
                 yield "data: [DONE]\n\n"
@@ -191,10 +208,10 @@ async def events(upstream, generation):
     )
 
 
-async def relay(upstream, stream, generation, binary=False):
+async def relay(upstream, stream, generation, binary=False, output_language=None):
     if stream:
         return UpstreamStream(
-            upstream, events(upstream, generation),
+            upstream, events(upstream, generation, output_language),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
@@ -213,6 +230,7 @@ async def relay(upstream, stream, generation, binary=False):
             raise ValueError()
         if not generation:
             result["model"] = "mg-motionllm-" + result["mode"]
+            if output_language and output_language != "en":result = await app.state.languages.caption(result, output_language)
         else:
             result["model"] = "ardy"
         return JSONResponse(result)
@@ -227,19 +245,37 @@ async def generate(body: Generate):
     if not body.input.strip():
         raise HTTPException(422, "Empty input")
     payload = body.model_dump(
-        exclude_none=True, exclude={"model", "input", "response_format", "session_id", "initialPose", "targetPose"}
+        exclude_none=True, exclude={"model", "input", "response_format", "session_id", "initialPose", "targetPose", "language", "output_language"}
     )
-    initial = resolve(getattr(app.state,"poses",None), body.initialPose, body.session_id)
-    target = resolve(None, body.targetPose, None)
-    if initial is not None: payload["initialPose"] = ardy_pose(initial)
-    if target is not None: payload["targetPose"] = ardy_pose(target)
+    config=current()
+    source=language(body.language if body.language is not None else config["LANGUAGE"])
+    language(body.output_language if body.output_language is not None else config["OUTPUT_LANGUAGE"],output=True)
+    prompt=body.input
+    if len(prompt)>4000 or (body.segments is not None and (not 1<=len(body.segments)<=12 or any(not isinstance(seg.get("text"),str) or not 1<=len(seg["text"].strip())<=1000 for seg in body.segments))):
+        raise HTTPException(422,"Invalid motion prompt or segments")
+    if source!="en" and (config["LLM_BASE_URL"] or source!="auto"):
+        # Avoid translating the combined prompt twice when explicit segments drive generation.
+        if body.segments is not None:
+            segments=[]
+            for seg in body.segments:
+                if not isinstance(seg.get("text"),str):raise HTTPException(422,"Invalid segment text")
+                segments.append({**seg,"text":await app.state.languages.translate(seg["text"],source,"en","prompt",config)})
+            payload["segments"]=segments
+            prompt="; then ".join(seg["text"] for seg in segments) or body.input
+        else:prompt=await app.state.languages.translate(prompt,source,"en","prompt",config)
+    if body.steps is None and config["GENERATION_STEPS"]:payload["steps"]=int(config["GENERATION_STEPS"])
+    if body.duration is None and body.segments is None and config["GENERATION_DURATION"]:payload["duration"]=float(config["GENERATION_DURATION"])
     payload.update(
-        prompt=body.input,
+        prompt=prompt,
         engine="ardy",
         format=body.response_format,
         planner="none",
         use_jev=False,
     )
+    initial = resolve(getattr(app.state,"poses",None), body.initialPose, body.session_id)
+    target = resolve(None, body.targetPose, None)
+    if initial is not None: payload["initialPose"] = ardy_pose(initial)
+    if target is not None: payload["targetPose"] = ardy_pose(target)
     r = await app.state.backends[GEN].post("/v1/motions", json=payload)
     return await relay(r, body.stream, True, body.response_format == "vrma")
 
@@ -249,19 +285,21 @@ from .voice import create_voice_router
 app.include_router(create_voice_router(generate, Generate))
 app.include_router(create_capture_router())
 app.include_router(pose_router)
+app.include_router(settings_router)
 
 @app.post("/v1/motions/descriptions")
 async def describe(
     file: UploadFile,
     model: str = Form("mg-motionllm-m2t"),
     stream: bool = Form(False),
-    window: float = Form(4),
-    hop: float = Form(2),
+    window: float | None = Form(None),
+    hop: float | None = Form(None),
+    output_language: str | None = Form(None),
 ):
     if model not in MODELS:
         raise HTTPException(404, "Unknown model")
     data = await read_vrma(file)
-    return await recognize(data, model, stream, window, hop)
+    return await recognize(data, model, stream, window, hop, output_language)
 
 
 async def read_vrma(file):
@@ -292,7 +330,11 @@ async def download_motion(motion_id: str):
     )
 
 
-async def recognize(data, model, stream, window, hop):
+async def recognize(data, model, stream, window, hop, output_language=None):
+    config=current()
+    output_language=language(output_language or config["OUTPUT_LANGUAGE"],output=True)
+    window=float(config["RECOGNITION_WINDOW"]) if window is None else window
+    hop=float(config["RECOGNITION_HOP"]) if hop is None else hop
     fields = {"detailed": str(MODELS[model] == "m2dt").lower()}
     if stream:
         fields.update(window=str(window), hop=str(hop))
@@ -301,25 +343,30 @@ async def recognize(data, model, stream, window, hop):
         files={"file": ("motion.vrma", data, "model/gltf-binary")},
         data=fields,
     )
-    return await relay(r, stream, False)
+    return await relay(r, stream, False, output_language=output_language)
 
 
 @app.websocket("/v1/motions/realtime")
 async def realtime(
     ws: WebSocket,
     model: str = "mg-motionllm-m2t",
-    window: float = 4,
-    hop: float = 2,
+    window: float | None = None,
+    hop: float | None = None,
     policy: Literal["latest", "all"] = "latest",
+    output_language: str | None = None,
 ):
     backend = app.state.backends[REC]
     await ws.accept()
+    try:output_language=language(output_language or current()["OUTPUT_LANGUAGE"],output=True)
+    except HTTPException:
+        await ws.close(1008);return
     if not backend.url or model not in MODELS:
         await ws.send_json(
             {"type": "error", "detail": "Disabled backend or invalid model"}
         )
         await ws.close(1008)
         return
+    c=current();window=float(c["RECOGNITION_WINDOW"]) if window is None else window;hop=float(c["RECOGNITION_HOP"]) if hop is None else hop
     params = urlencode(
         dict(window=window, hop=hop, policy=policy, detailed=MODELS[model] == "m2dt")
     )
@@ -345,6 +392,10 @@ async def realtime(
 
             async def download():
                 async for message in remote:
+                    if output_language != "en":
+                        try:event=json.loads(message)
+                        except ValueError:event={}
+                        if isinstance(event,dict) and event.get("type")=="caption":message=json.dumps(await app.state.languages.caption(event,output_language),ensure_ascii=False)
                     await ws.send_text(message)
                 await ws.close(1000)
 

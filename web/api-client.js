@@ -1,6 +1,6 @@
 import { $, msg } from "./ui-common.js";
 
-export function createAPI(onDisconnect = () => {}) {
+export function createAPI(onDisconnect = () => {}, onConnect = () => {}) {
   let key = "", requestNo = 0;
   async function api(path, opts = {}, token = key) {
     const res = await fetch(path, {
@@ -56,6 +56,7 @@ export function createAPI(onDisconnect = () => {}) {
         data.status === "ok" ? "API接続済み" : "API応答あり";
       $("connect").className = data.status === "ok" ? "ready" : "partial";
       $("auth").close();
+      onConnect();
       $("key").value = "";
       msg(
         "生成：" +

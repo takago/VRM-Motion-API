@@ -9,8 +9,9 @@ from .transport import MAX_CONTROL_RESPONSE, close_response, read_limited
 
 
 class Backend:
-    def __init__(self, env, default, token, client, *, url=None):
-        self.url = (os.getenv(env, default) if url is None else url).strip().rstrip("/")
+    def __init__(self, env, default, token, client, *, url=None, settings=None):
+        get = os.getenv if settings is None else settings.get
+        self.url = (get(env, default) if url is None else url).strip().rstrip("/")
         parts = urlsplit(self.url)
         if self.url and (
             parts.scheme not in ("http", "https")
@@ -20,7 +21,7 @@ class Backend:
             or parts.query
         ):
             raise ValueError(f"Invalid {env}")
-        key = os.getenv(token, "").strip()
+        key = get(token, "").strip()
         self.headers = {"Authorization": "Bearer " + key} if key else {}
         self.client = client
 

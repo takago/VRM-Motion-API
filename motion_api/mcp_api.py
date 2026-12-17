@@ -107,12 +107,12 @@ def build_server(store, health, generate, recognize, request_type, capture=None,
     @server.tool()
     async def generate_motion(
         prompt: Annotated[str, Field(min_length=1, max_length=2000)],
-        duration: Annotated[float, Field(gt=0, le=60)] = 4.0,
-        steps: Annotated[int, Field(ge=1, le=10)] = 4,
+        duration: Annotated[float, Field(gt=0, le=60)] | None = None,
+        steps: Annotated[int, Field(ge=1, le=10)] | None = None,
         seed: Annotated[int, Field(ge=0, le=4294967295)] | None = None,
         session_id: str | None = None, initialPose: dict | None = None, targetPose: dict | None = None,
     ) -> dict[str, object]:
-        """Generate VRMA from an English action prompt. Duration in seconds. Returns a temporary motion_id for describe_motion and a temporary download_url. Give the user the complete download_url as a clickable link without modifying its query string. Does not play the motion."""
+        """Generate VRMA from a motion prompt in the configured input language. Duration in seconds. Returns a temporary motion_id for describe_motion and a temporary download_url. Give the user the complete download_url as a clickable link without modifying its query string. Does not play the motion."""
         body = request_type(input=prompt, duration=duration, steps=steps, seed=seed, session_id=session_id, initialPose=initialPose, targetPose=targetPose)
         result = await generate(body)
         return store.save(result.body)
@@ -122,7 +122,7 @@ def build_server(store, health, generate, recognize, request_type, capture=None,
         audio_base64: Annotated[str, Field(min_length=1, max_length=1398104)],
         filename: str = "input.wav",
         duration: Annotated[float, Field(gt=0, le=60)] | None = None,
-        steps: Annotated[int, Field(ge=1, le=10)] = 4,
+        steps: Annotated[int, Field(ge=1, le=10)] | None = None,
         seed: Annotated[int, Field(ge=0, le=4294967295)] | None = None,
         session_id: str | None = None, initialPose: dict | None = None, targetPose: dict | None = None,
     ) -> dict[str, object]:
@@ -132,18 +132,18 @@ def build_server(store, health, generate, recognize, request_type, capture=None,
         plan = await plan_base64(audio_base64, filename, duration)
         if not plan.is_motion:
             return {"is_motion": False, "transcript": plan.transcript}
-        body = request_type(input=plan.prompt, duration=plan.duration, steps=steps, seed=seed, session_id=session_id, initialPose=initialPose, targetPose=targetPose)
+        body = request_type(input=plan.prompt, language="en", duration=plan.duration, steps=steps, seed=seed, session_id=session_id, initialPose=initialPose, targetPose=targetPose)
         result = await generate(body)
         return {**store.save(result.body), "is_motion": True,
                 "transcript": plan.transcript, "prompt": plan.prompt, "duration": plan.duration}
 
     @server.tool()
     async def describe_motion(
-        motion_id: str, detailed: bool = False
+        motion_id: str, detailed: bool = False, output_language: str | None = None
     ) -> dict[str, object]:
         """Describe a generated or uploaded VRMA by motion_id. Use detailed only when mg-motionllm-m2dt is available."""
         model = "mg-motionllm-m2dt" if detailed else "mg-motionllm-m2t"
-        response = await recognize(store.get(motion_id), model, False, 4, 2)
+        response = await recognize(store.get(motion_id), model, False, None, None, output_language)
         return json.loads(response.body)
 
     if capture is not None:

@@ -151,6 +151,10 @@ def create_capture_router():
             raise HTTPException(400, 'Unlimited capture requires record=false')
         from .pose import resolve
         payload=body.model_dump(exclude={'session_id','initialPose'})
+        from .settings import current
+        config=current()
+        for field,key,cast in [('fps','CAPTURE_FPS',int),('root_motion','CAPTURE_ROOT_MOTION',lambda x:x=='1'),('chunk_duration','CAPTURE_CHUNK_DURATION',float)]:
+            if field not in body.model_fields_set:payload[field]=cast(config[key])
         initial=resolve(getattr(request.app.state,'poses',None),body.initialPose,body.session_id)
         if initial is not None:payload['initialPose']=initial
         return await backend(request).json('POST', payload=payload)

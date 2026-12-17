@@ -23,6 +23,7 @@ RUN pip download --no-deps --only-binary=:all: silero-vad==6.2.0 -d /tmp/silero 
     && rm -rf /tmp/silero \
     && python -c "from motion_api.voice_live import VoiceDetector; print(VoiceDetector()(bytes(1024)))"
 COPY --from=studio-build /src/motion_api/ui/app.js motion_api/ui/app.js
+RUN mkdir -p /var/lib/motion-engine && chown 1000:1000 /var/lib/motion-engine && chmod 700 /var/lib/motion-engine
 USER 1000:1000
 EXPOSE 28003
 HEALTHCHECK --interval=20s --timeout=5s CMD ["python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:28003/livez', timeout=3)"]

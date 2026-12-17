@@ -6,9 +6,15 @@ import { ContinuousDemo } from "./continuous.js";
 import { voiceListen } from "./voice-record.js";
 
 installIcons();
-const stage = $("stage"), connection = createAPI(() => stopVoice()), api = connection.api;
+const stage = $("stage"), connection = createAPI(() => stopVoice(), loadDefaults), api = connection.api;
 let loading = false, busy = false, controller, captureOwnsPlayer = false;
 let voiceSession = null;
+async function loadDefaults(){
+  try{const v=await (await api("/v1/motions/defaults",{signal:AbortSignal.timeout(4000)})).json();
+    for(const [id,key] of [["steps","steps"],["duration","duration"],["captureFPS","capture_fps"],["captureChunk","capture_chunk_duration"]])if(v[key]!=null)$(id).value=v[key];
+    $("captureRoot").checked=!!v.capture_root_motion;
+  }catch{}
+}
 const player = createPlayer({
   isContinuous: () => !!continuous.session,
   hasCurrentDemo: () => continuous.session?.current != null,
@@ -128,9 +134,10 @@ function validSettings() {
   );
 }
 
-async function generateFile(input, signal, name) {
+async function generateFile(input, signal, name, language) {
   const body = {
     input,
+    ...(language ? {language} : {}),
     steps: Number($("steps").value),
     duration: Number($("duration").value),
     stream: $("stream").checked,
@@ -337,13 +344,13 @@ async function runVoice(file,session=null) {
     }
     if(file.size>16*1024*1024) throw Error('音声ファイルが16 MiBを超えています');
     const form=new FormData(); form.append('file',file,file.name);
-    msg('音声認識・英語変換中…');
+    msg('音声認識・動作指示の解釈中…');
     const plan=await (await api('/v1/motions/voice/prepare',{method:'POST',body:form,signal})).json();
     signal.throwIfAborted();
     $('voiceTranscript').textContent=plan.transcript || '発声を認識できませんでした';
     if(!plan.is_motion) {msg('モーション指示ではありません'); return;}
-    $('prompt').value=plan.prompt; $('duration').value=Math.max(0.2, Math.round(plan.duration*10)/10);
-    const result=await generateFile(plan.prompt,signal,'voice.vrma');
+    $('prompt').value=plan.display_prompt || plan.prompt; $('duration').value=Math.max(0.2, Math.round(plan.duration*10)/10);
+    const result=await generateFile(plan.prompt,signal,'voice.vrma','en');
     signal.throwIfAborted(); await player.motion(result, true, signal); msg('音声からのモーション生成完了');
   } catch(e) {if(!session || voiceSession===session) msg(signal.aborted?'中止しました':e.message,!signal.aborted);}
   finally {if(session) session.job=null; controller=null; busy=false; lock();}

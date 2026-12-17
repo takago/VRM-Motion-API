@@ -160,3 +160,18 @@ Text/Voice/Videoの生成・推定APIでは `session_id` でセッションの�
 単発のVRMA入出力と従来の20ボーン `initialPose` は維持します．
 詳細は [姿勢ストリーム仕様](docs/pose-stream-v1.md) を参照してください．
 Motion Studioの連続認識は初期値OFFです．有効化すると現在表示している骨格の履歴から認識結果を出力します．
+
+## v0.12.0 — 統合設定・多言語モーション
+
+Motion Studio の「統合設定」から共通 LLM/ASR，言語，生成・認識・映像の各サービス設定を管理できます．既存 `.env` は初期値として使用され，WebUI で保存した設定が優先されます．設定は `motion-settings` ボリューム内の権限0600のJSONに保存されます（暗号化保存ではありません）．
+
+- `MOTION_ADMIN_KEY` を通常の `MOTION_API_KEY` と異なる十分長い値に設定してください．既存環境では自動追加しません．新規 `make init` では両方を生成します．
+- `/ui/settings.html` は管理者キーで接続します．HTTPS または localhost を利用してください．通常のモーションキーでは管理APIを呼べません．APIキーの取得は不可です．
+- 共通設定の `OUTPUT_LANGUAGE=ja` で連続認識・VRMA認識・音声指示の表示を日本語化します．`LANGUAGE=auto` を推奨します．`LLM_BASE_URL` / `LLM_MODEL` / `LLM_API_KEY` を設定してください．`language` と `output_language` の明示指定は上位優先です．英語入力と英語出力は明示すれば翻訳をスキップします．LLM未設定時は auto 入力を従来バックエンドへそのまま渡します．
+- 姿勢WebSocketの既定出力言語は次の認識結果から反映されます．明示した `output_language` は接続中優先されます．認識失敗時は原文と `translation_error` を返します．ファイル認識のREST/SSE・旧認識WebSocketも対応します．
+- 共通ASR/LLM設定は次の音声処理から反映されます．生成条件は個別リクエストが優先されます．生成ステップの新しい標準は4です．空欄にすると下位生成サービスの標準値を使います．
+- 接続URLの変更は旧キーが意図せず別サーバへ送られないように，キーの明示設定または削除が必要です．
+- 起動時の映像/認識モデルやStrideなどは保存後，ホスト上で `make apply-settings` を実行し，従来の `make up` / `make up-all`（GPU=1 等を維持）で反映してください．`.motion-managed.compose.json` は自動生成され，Makefile が読み込みます．直接 `docker compose` を使う場合は `-f .motion-managed.compose.json` も追加します．外部ホストの学習モデルはそのホストで再設定してください．GPU割当・モデルディレクトリ・ライセンス同意等は従来のCompose設定です．WebUIからDockerを直接操作しません．
+- 既存の各バックエンド単独利用は維持します．翻訳はEngine経由で一元実行し，モデル固有のAPIそのものは変更していません．
+
+管理API: `GET/PATCH /v1/motions/settings`（PATCH: `{revision, changes}`），`POST /v1/motions/settings/test/LLM` / `ASR`（保存済み `/models` の疎通），`GET /v1/motions/settings/status`．通常APIの `GET /v1/motions/defaults` は秘密情報を含みません．管理設定ファイルや生成ComposeをGitに登録しないでください．設定APIは単一のEngineプロセスを前提とします．
