@@ -16,9 +16,18 @@ def test_plan_validation():
         with pytest.raises(ValueError):behavior.decision(invalid)
 
 
+def spec(angle=0):
+    return {'duration':3,'name':'test','tracks':{b:[{'t':0,'r':[0,0,0]},{'t':3,'r':[0,0,angle] if b=='rightUpperArm' else [0,0,0]}] for b in behavior.ARDY_BONES},'hips':[{'t':0,'p':[0,0,0]},{'t':3,'p':[1,0,2]}]}
+
+async def generate(path,**kwargs):
+    if path=='/v1/motions' and kwargs['json']['format']=='json':
+        return httpx.Response(200,json={'spec':spec()})
+    return httpx.Response(200,content=b'glTF test')
+
+
 def context():
     s=Session();s.add(sample(0,1));s.add(sample(1,1.05))
-    backend=SimpleNamespace(post=AsyncMock(return_value=httpx.Response(200,content=b'glTF motion')))
+    backend=SimpleNamespace(post=AsyncMock(side_effect=generate))
     ws=SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(backends={'generation':backend})),send_json=AsyncMock())
     b=behavior.Behavior(ws,s,4)
     b.state({'mode':'autonomous','policy':'walk naturally','revision':1,'busy':False})
@@ -31,8 +40,8 @@ def test_motion_with_current_pose_and_completion(monkeypatch):
         planner=AsyncMock(return_value=behavior.decision({'action':'move','goal':'walk','plan':'stop and look','prompt':'walk slowly','duration':3,'wait':4}))
         monkeypatch.setattr(behavior,'plan',planner)
         await b.run(1,'standing still')
-        payload=backend.post.call_args.kwargs['json'];assert payload['prompt']=='walk slowly' and 'initialPose' in payload
-        event=ws.send_json.call_args.args[0];assert event['type']=='behavior_motion' and event['revision']==1
+        payload=backend.post.call_args_list[0].kwargs['json'];assert payload['prompt']=='walk slowly' and 'initialPose' in payload
+        event=next(c.args[0] for c in ws.send_json.call_args_list if c.args[0]['type']=='behavior_motion');assert event['type']=='behavior_motion' and event['revision']==1
         b.state({'mode':'autonomous','policy':'walk naturally','revision':1,'busy':True})
         assert b.pending is not None
         b.ack({'id':event['id'],'revision':1,'status':'finished'})
@@ -71,7 +80,7 @@ def test_pose_socket_behavior_round_trip(monkeypatch):
     class Rec:
         async def post(self,*args,**kwargs):return httpx.Response(200,json={'text':'standing'})
     class Gen:
-        async def post(self,*args,**kwargs):return httpx.Response(200,content=b'glTF test')
+        async def post(self,*args,**kwargs):return await generate(*args,**kwargs)
     app.state.backends={'recognition':Rec(),'generation':Gen()}
     monkeypatch.setattr(behavior,'plan',AsyncMock(return_value=behavior.decision({'action':'move','goal':'greet','prompt':'wave','wait':2})))
     with TestClient(app) as client:
@@ -126,7 +135,7 @@ def completion(content, finish_reason='stop'):
 ])
 def test_real_completion_shapes(content):
     d=behavior.parse_plan_response(completion(content))
-    assert d['action']=='move' and d['prompt']=='wave' and 2<=d['wait']<=60
+    assert d['action']=='move' and d['prompt']=='wave' and 0<=d['wait']<=60
 
 
 @pytest.mark.parametrize('content,reason', [
@@ -152,7 +161,7 @@ def test_plan_http_retry(monkeypatch):
     async def run():
         app=SimpleNamespace(state=SimpleNamespace(languages=SimpleNamespace(slots=asyncio.Semaphore(1))))
         d=await behavior.plan(app,{'policy':'wave'})
-        assert d['prompt']=='wave' and d['plan']=='wave; rest' and d['wait']==2
+        assert d['prompt']=='wave' and d['plan']=='wave; rest' and d['wait']==0
     asyncio.run(run())
     assert len(calls)==2 and 'no JSON object' in calls[1]['messages'][-1]['content']
 
@@ -164,4 +173,133 @@ def test_planning_diagnostic_is_visible(monkeypatch):
         await b.run(1,'standing')
         assert ws.send_json.call_args.args[0]['detail']=='Invalid action (expected move or wait)'
         backend.post.assert_not_called()
+    asyncio.run(run())
+
+
+def test_endpoint_matches_xyz_and_removes_horizontal_travel():
+    import math
+    p=behavior.endpoint(spec(90))
+    assert p['hipsOffset']==[0,0,0]
+    assert p['rotations']['rightUpperArm']==pytest.approx([0,0,math.sqrt(.5),math.sqrt(.5)])
+    assert not behavior.compatible(p,behavior.endpoint(spec(0)))
+
+
+def test_bounded_plan_and_zero_wait():
+    d=behavior.decision({'action':'move','prompt':'walk','steps':[{'action':'move','prompt':'turn','wait':0},{'action':'wait','wait':0}]})
+    assert d['wait']==0 and [x['wait'] for x in d['steps']]==[0,2]
+    assert behavior.decision({'action':'wait','steps':[{'action':'wait'}]*4})['steps']==[]
+    assert behavior.decision({'action':'move','prompt':'walk','steps':[{'action':'bogus'}]})['steps']==[]
+
+
+def test_prefetch_before_completion_and_no_extra_llm(monkeypatch):
+    async def run():
+        b,backend,ws=context()
+        planner=AsyncMock(return_value=behavior.decision({'action':'move','prompt':'walk','steps':[{'action':'move','prompt':'turn'}]}))
+        monkeypatch.setattr(behavior,'plan',planner)
+        await b.run(1,'standing')
+        first=b.pending;assert first and first.end
+        b.state({'mode':'autonomous','policy':'walk naturally','revision':1,'busy':True,'playing_id':first.id})
+        await b.run(1,'walking',first.id,first.end)
+        assert b.ready and b.ready.origin==first.id and b.ready.prompt=='turn'
+        assert b.pending is first and planner.await_count==1
+        assert [c.args[0] for c in ws.send_json.call_args_list if c.args[0]['type']=='behavior_motion']==[next(c.args[0] for c in ws.send_json.call_args_list if c.args[0]['type']=='behavior_motion')]
+        assert backend.post.call_args_list[2].kwargs['json']['initialPose']==first.end
+        b.ack({'id':first.id,'revision':1,'status':'finished'})
+        b.state({'mode':'autonomous','policy':'walk naturally','revision':1,'busy':False})
+        await b.dispatch();assert b.pending is None  # Need a new pose frame after ACK.
+        b.session.add(sample(2,1.1));await b.dispatch()
+        assert b.pending.prompt=='turn' and b.ready is None and b.metrics['gap_seconds']<1
+    asyncio.run(run())
+
+
+def test_boundary_mismatch_reconditions_and_interrupt_discards(monkeypatch):
+    async def run():
+        b,backend,ws=context();planner=AsyncMock(return_value=behavior.decision({'action':'move','prompt':'walk','steps':[{'action':'move','prompt':'turn'}]}));monkeypatch.setattr(behavior,'plan',planner)
+        await b.run(1,'standing');first=b.pending
+        b.state({'mode':'autonomous','policy':'walk naturally','revision':1,'busy':True,'playing_id':first.id})
+        await b.run(1,'walk',first.id,first.end);assert b.ready
+        b.ack({'id':first.id,'revision':1,'status':'finished'});b.state({'mode':'autonomous','policy':'walk naturally','revision':1,'busy':False})
+        p=sample(2,1.1);p['rotations']['rightUpperArm']=[0,0,1,0];b.session.add(p)
+        await b.dispatch();assert b.pending is None and b.ready is None and b.steps[0]['prompt']=='turn'
+        await b.run(1,'standing');assert b.pending and b.pending.prompt=='turn'
+        assert backend.post.call_args_list[-2].kwargs['json']['initialPose']['rotations']['rightUpperArm']==[0,0,1,0]
+        b.state({'mode':'autonomous','policy':'walk naturally','revision':2,'busy':True})
+        assert b.pending is None and not b.steps and b.ready is None
+    asyncio.run(run())
+
+
+def test_wait_after_clip_and_old_clients(monkeypatch):
+    async def run():
+        b,backend,ws=context();monkeypatch.setattr(behavior,'plan',AsyncMock(return_value=behavior.decision({'action':'move','prompt':'walk','steps':[{'action':'wait','wait':8}]})))
+        await b.run(1,'standing');first=b.pending
+        b.state({'mode':'autonomous','policy':'walk naturally','revision':1,'busy':True})
+        assert not b.valid_work(1,first.id)
+        b.state({'mode':'autonomous','policy':'walk naturally','revision':1,'busy':True,'playing_id':first.id})
+        await b.run(1,'walk',first.id,first.end)
+        assert first.wait==8 and b.ready is None
+        b.ack({'id':first.id,'revision':1,'status':'finished'});assert b.next_at>time.monotonic()+7
+    asyncio.run(run())
+
+
+def test_inflight_prefetch_finishes_after_ack(monkeypatch):
+    async def run():
+        b,backend,ws=context();monkeypatch.setattr(behavior,'plan',AsyncMock(return_value=behavior.decision({'action':'move','prompt':'walk','steps':[{'action':'move','prompt':'turn'}]})))
+        await b.run(1,'standing');first=b.pending
+        b.state({'mode':'autonomous','policy':'walk naturally','revision':1,'busy':True,'playing_id':first.id})
+        entered=asyncio.Event();release=asyncio.Event()
+        async def slow(path,**kwargs):
+            if path=='/v1/motions':entered.set();await release.wait()
+            return await generate(path,**kwargs)
+        backend.post.side_effect=slow
+        task=asyncio.create_task(b.run(1,'walk',first.id,first.end));await entered.wait()
+        b.ack({'id':first.id,'revision':1,'status':'finished'});b.state({'mode':'autonomous','policy':'walk naturally','revision':1,'busy':False});b.session.add(sample(2,1.1))
+        release.set();await task
+        assert b.pending and b.pending.prompt=='turn'
+    asyncio.run(run())
+
+
+def test_tick_prefetch_and_revision_cancel(monkeypatch):
+    async def run():
+        b,backend,ws=context();b.caption=(1.05,1.0,'standing')
+        b.idle_since=1.0
+        monkeypatch.setattr(behavior,'plan',AsyncMock(return_value=behavior.decision({'action':'move','prompt':'walk','steps':[{'action':'move','prompt':'turn'}]})))
+        async def until(cond):
+            async with asyncio.timeout(1):
+                while not cond():await asyncio.sleep(.01)
+        loop=asyncio.create_task(b.tick())
+        try:
+            await until(lambda:b.pending is not None)
+            first=b.pending
+            b.state({'mode':'autonomous','policy':'walk naturally','revision':1,'busy':True,'playing_id':first.id})
+            await until(lambda:b.ready is not None)
+            assert b.ready.prompt=='turn' and b.pending is first
+            b.state({'mode':'autonomous','policy':'walk naturally','revision':2,'busy':True})
+            assert b.ready is None and b.pending is None and not b.steps
+            b.ack({'id':first.id,'revision':1,'status':'finished'})
+            assert len([c for c in ws.send_json.call_args_list if c.args[0]['type']=='behavior_motion'])==1
+        finally:
+            loop.cancel();await asyncio.gather(loop,return_exceptions=True);await b.close()
+    asyncio.run(run())
+
+
+def test_recognition_does_not_wait_for_caption_translation(monkeypatch):
+    from motion_api.pose_session import recognize_loop
+    async def run():
+        b,backend,ws=context()
+        entered=asyncio.Event();release=asyncio.Event()
+        async def translate(event,target):
+            entered.set();await release.wait();return event
+        ws.app.state.languages=SimpleNamespace(caption=translate)
+        rec=SimpleNamespace(post=AsyncMock(side_effect=lambda *a,**k:httpx.Response(200,json={'text':'moving'})))
+        task=asyncio.create_task(recognize_loop(ws,b.session,rec,.2,.2,'mg-motionllm-m2t','ja',b))
+        try:
+            for i in range(2,7):b.session.add(sample(i,1+i/20))
+            await asyncio.wait_for(entered.wait(),1)
+            end=b.caption[0]
+            for i in range(7,12):b.session.add(sample(i,1+i/20))
+            async with asyncio.timeout(1):
+                while b.caption[0]<=end:await asyncio.sleep(.01)
+            assert rec.post.await_count>=2 and not ws.send_json.called
+        finally:
+            release.set();task.cancel();await asyncio.gather(task,return_exceptions=True)
     asyncio.run(run())

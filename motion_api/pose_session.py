@@ -17,12 +17,12 @@ FPS=20
 PATH='/v1/motions/poses/realtime'
 class Session:
     def __init__(self):
-        self.id=uuid.uuid4().hex; self.frames=deque(maxlen=601); self.arrival=0.; self.changed=asyncio.Event(); self.ack=0.
+        self.id=uuid.uuid4().hex; self.frames=deque(maxlen=601); self.arrival=0.; self.changed=asyncio.Event(); self.ack=0.; self.epoch=0
     def add(self,value):
         p=frame(value)
         if self.frames and (p['seq']<=self.frames[-1]['seq'] or p['time']<=self.frames[-1]['time']): raise ValueError('Non-monotonic pose frame')
         now=time.monotonic()
-        if self.frames and (now-self.arrival>1 or p['time']-self.frames[-1]['time']>1): self.frames.clear()
+        if self.frames and (now-self.arrival>1 or p['time']-self.frames[-1]['time']>1): self.frames.clear();self.epoch+=1
         self.arrival=now; self.frames.append(p)
         while len(self.frames)>1 and p['time']-self.frames[0]['time']>10.1: self.frames.popleft()
         self.changed.set()
@@ -51,24 +51,43 @@ class PoseSessions:
         p=s.frames[-1];return {k:p[k] for k in ('rotations','hipsOffset')}
 
 async def recognize_loop(ws,s,backend,window,hop,model,output_language=None,behavior=None):
-    last=-float('inf')
-    while True:
-        await s.changed.wait(); s.changed.clear()
-        item=s.window(window)
-        if item is None or item[0]-last<hop-.001:continue
-        end,positions=item;last=end
-        try:
-            response=await backend.post('/v1/motions/describe-poses',json={'positions':positions,'detailed':MODELS[model]=='m2dt'})
-            try: result=json.loads(await read_limited(response,2*1024**2))
-            finally: await close_response(response)
-            if behavior is not None:behavior.caption=(end,end-window,result['text'])
-            event={'type':'caption','start':end-window,'end':end,'text':result['text'],'model':model}
+    # Display translation must not delay the original recognition used by the
+    # planner. Only one display translation and one latest waiting caption.
+    mailbox=asyncio.Queue(maxsize=1)
+    async def publish():
+        while True:
+            epoch,event=await mailbox.get()
             from .settings import current
             target=output_language or current()['OUTPUT_LANGUAGE']
             if target!='en':event=await ws.app.state.languages.caption(event,target)
-            await ws.send_json(event)
-        except (HTTPException,ValueError,KeyError,httpx.HTTPError) as e:
-            await ws.send_json({'type':'recognition_error','detail':getattr(e,'detail','Invalid recognition response')})
+            if s.epoch==epoch:await ws.send_json(event)
+    publisher=asyncio.create_task(publish())
+    last=-float('inf')
+    try:
+        while True:
+            await s.changed.wait(); s.changed.clear()
+            if publisher.done():await publisher
+            item=s.window(window)
+            if item is None or item[0]-last<hop-.001:continue
+            end,positions=item;last=end;epoch=s.epoch
+            try:
+                started=time.monotonic()
+                response=await backend.post('/v1/motions/describe-poses',json={'positions':positions,'detailed':MODELS[model]=='m2dt'})
+                try: result=json.loads(await read_limited(response,2*1024**2))
+                finally: await close_response(response)
+                if s.epoch!=epoch:continue
+                text=result['text']
+                if not isinstance(text,str):raise ValueError('Invalid recognition response')
+                if behavior is not None:
+                    behavior.caption=(end,end-window,text)
+                    behavior.metrics['recognition_seconds']=round(time.monotonic()-started,3)
+                event={'type':'caption','start':end-window,'end':end,'text':text,'model':model}
+                if mailbox.full():mailbox.get_nowait()
+                mailbox.put_nowait((epoch,event))
+            except (HTTPException,ValueError,KeyError,httpx.HTTPError) as e:
+                await ws.send_json({'type':'recognition_error','detail':getattr(e,'detail','Invalid recognition response')})
+    finally:
+        publisher.cancel();await asyncio.gather(publisher,return_exceptions=True)
 
 router=APIRouter()
 @router.websocket(PATH)
@@ -89,7 +108,7 @@ async def pose_socket(ws:WebSocket):
         recognize=hello.get('recognize',False); window=hello.get('window',float(config['RECOGNITION_WINDOW']));hop=hello.get('hop',float(config['RECOGNITION_HOP']));model=hello.get('model','mg-motionllm-m2t')
         if not isinstance(model,str) or type(recognize) is not bool or type(window) not in (int,float) or type(hop) not in (int,float) or not .2<=hop<=window<=9.8 or abs(window*20-round(window*20))>1e-6 or model not in MODELS:raise ValueError('Invalid recognition settings')
         s=ws.app.state.poses.open()
-        await ws.send_json({'type':'ready','version':1,'session_id':s.id,'bones':BONES,'features':['behavior-v1']})
+        await ws.send_json({'type':'ready','version':1,'session_id':s.id,'bones':BONES,'features':['behavior-v1','behavior-prefetch-v1']})
         if recognize:
             behavior=Behavior(ws,s,window)
             behavior_task=asyncio.create_task(behavior.tick())
@@ -107,8 +126,7 @@ async def pose_socket(ws:WebSocket):
             s.add(event)
             if behavior is not None and previous_time is not None and len(s.frames)==1:
                 behavior.caption = None
-                behavior.idle_since = None
-                if behavior.worker and not behavior.worker.done(): behavior.worker.cancel()
+                behavior.discard()
             # First frame ACK: clients must not use a session before data arrived.
             if len(s.frames)==1 or time.monotonic()-s.ack>=.25:
                 s.ack=time.monotonic();await ws.send_json({'type':'pose_ready','session_id':s.id,'seq':s.frames[-1]['seq'],'time':s.frames[-1]['time']})

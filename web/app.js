@@ -18,14 +18,20 @@ function stopBehavior(){
   if(behaviorMotion){player.play(false);behaviorEnded('stopped');}
 }
 function manualBehavior(){stopBehavior();behaviorMode='off';$('behaviorMode').value='off';$('behaviorStatus').textContent='手動操作';}
-function behaviorState(){return {type:'behavior_state',mode:behaviorMode,policy:behaviorPolicy,revision:behaviorRevision,busy:busy||loading||!!voiceSession||captureOwnsPlayer||player.playing||behaviorLoading||!!behaviorMotion};}
+function behaviorState(){return {type:'behavior_state',mode:behaviorMode,policy:behaviorPolicy,revision:behaviorRevision,playing_id:behaviorMotion?.id??null,busy:busy||loading||!!voiceSession||captureOwnsPlayer||player.playing||behaviorLoading||!!behaviorMotion};}
 function onBehaviorStatus(e){
   if(behaviorMode==='off'){if(e.type==='recognition_error')$('poseStatus').textContent='認識：'+e.detail;return;}
   if(e.revision!=null&&e.revision!==behaviorRevision)return;
-  const labels={busy:'他の動作の終了待ち',pose:'新しい姿勢データ待ち',recognition:'動作認識待ち',stale_recognition:'認識結果が古いため再認識待ち',planning:'Motion LLMで行動を計画中',generation:'モーション生成中',waiting:'待機中',playback:'再生・完了通知待ち'};
+  const labels={busy:'他の動作の終了待ち',pose:'新しい姿勢データ待ち',recognition:'動作認識待ち',stale_recognition:'認識結果が古いため再認識待ち',planning:'Motion LLMで行動を計画中',generation:'モーション生成中',waiting:'待機中',playback:'再生中',prefetch_planning:'次の行動を計画中',prefetch_generation:'次のモーションを生成中',prefetched:'先読み完了',reconditioning:'実際の姿勢から再生成中'};
   if(e.type==='recognition_error')$('behaviorStatus').textContent='動作認識エラー：'+e.detail;
   else if(e.type==='behavior_error')$('behaviorStatus').textContent=(labels[e.stage]||e.stage)+'：'+e.detail;
-  else if(e.stage!=='playback')$('behaviorStatus').textContent=(labels[e.stage]||e.stage)+(e.stage==='waiting'?'（'+e.detail+'秒）':'');
+  else {
+    const times={recognition_seconds:'認識',planning_seconds:'計画',generation_seconds:'生成',gap_seconds:'完了通知から次の送信'};
+    const timing=Object.entries(e.metrics??{}).filter(([k,v])=>times[k]&&Number.isFinite(v)).map(([k,v])=>times[k]+': '+v.toFixed(2)+'秒').join(' / ');
+    const parts=[labels[e.stage]||e.stage,e.stage==='waiting'?e.detail+'秒':'',e.current_prompt?'再生：'+e.current_prompt:'',e.next_prompt?'次：'+e.next_prompt:'',timing].filter(Boolean);
+    $('behaviorStatus').textContent=parts.join(' ｜ ');
+    $('behaviorStatus').title=[e.goal?'目的：'+e.goal:'',...parts].filter(Boolean).join('\n');
+  }
 }
 async function onBehavior(e){
   if(behaviorMode==='off'||e.revision!==behaviorRevision||behaviorState().busy){poseSession.ackBehavior(e,'rejected');return;}
