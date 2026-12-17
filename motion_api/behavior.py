@@ -167,7 +167,7 @@ async def plan(app, context):
               'Respect explicit floor, seated or lying activities; do not impose standing when the requested activity does not require it. '
               'Motion captions often describe movement without explicitly saying standing. Absence of that word is NOT evidence of incompatible posture. For normal autonomous movement, continue unless the observation specifically indicates an incompatible posture. Prefer posture_status: ready (observations support the activity or its current step), transition (a prerequisite posture change is needed; action=move), or uncertain (insufficient evidence; action=wait). '
               'Set verify_after=true on any important posture transition. Only if a single get-up is impractical, return an uninterrupted recovery chain: first and any middle moves have posture_status=transition, transition_target=intermediate; the final additional move has posture_status=transition, transition_target=standing. All moves must be prerequisites to standing, never dance or walk, with wait=0. Otherwise return only the transition with no additional steps. Omit transition_target for other posture changes. '
-              'When verification_required is non-null, explicitly return posture_status; the previous transition was played, NOT proven successful. Inspect the fresh observation after completion, not the earlier motion or the intended target. If verification_target is standing, return ready only when the observation supports standing; otherwise continue recovery or wait briefly for clearer evidence. If the intended posture was not reached, plan another feasible transition instead of continuing the activity. If evidence is unclear, wait. '
+              'When verification_required is non-null, explicitly return posture_status; the previous transition was played, NOT proven successful. Inspect the fresh observation after completion, not the earlier motion or the intended target. If observed_upright is true, the current actual pose is already clearly upright: do not request any get-up or standing recovery; in recovery mode wait, otherwise continue the requested activity. If verification_target is standing, accept observed_upright or an observation that supports standing; otherwise continue recovery only on explicit evidence of a non-standing pose, or wait briefly for clearer evidence. If the intended posture was not reached, plan another feasible transition instead of continuing the activity. If evidence is unclear, wait. '
 
               'Use uncertain only for concrete conflicting evidence preventing a feasible next step, not merely missing posture words. In that case wait 2 seconds and reassess. For ordinary autonomous activity prefer movement over an unnecessary wait. For recovery, never move if already standing or uncertain. '
               'Return exactly one JSON object, no Markdown. Use these keys: action (move or wait), goal (short string), plan (short string of remaining steps), '
@@ -222,13 +222,25 @@ def endpoint(spec):
     return ardy_pose({'rotations':rotations,'hipsOffset':[0,hips[1],0]})
 
 
-def standing_target():
-    # Canonical VRMA rest-relative pose, reused from the former FusionVRM
-    # explicit targetPose test. No semantic or geometric posture classifier.
-    rotations = {bone: [0., 0., 0., 1.] for bone in ARDY_BONES}
-    for side, sign in (('left', -1), ('right', 1)):
-        rotations[side+'UpperArm'] = [0., 0., sign*math.sin(math.radians(40)), math.cos(math.radians(40))]
-    return ardy_pose({'rotations': rotations, 'hipsOffset': [0., 0., 0.]})
+def clearly_upright(frame):
+    """Conservative get-up veto only; false means unknown, not lying.
+
+    The pose protocol uses normalized scene positions (+Y up). Use relative
+    bone vectors so root translation and avatar scale cannot affect the veto.
+    Require a near-vertical torso and both extended, downward legs.
+    """
+    p = frame.get('positions', {})
+    def down(a, b, minimum):
+        v = [x-y for x,y in zip(p[a], p[b])]
+        length = math.hypot(*v)
+        return length > 1e-4 and v[1]/length >= minimum
+    try:
+        return (down('head', 'hips', .90) and all(
+            down(side+'UpperLeg', side+'LowerLeg', .90) and
+            down(side+'LowerLeg', side+'Foot', .90)
+            for side in ('left','right')))
+    except (KeyError, TypeError, IndexError, ZeroDivisionError):
+        return False
 
 
 def compatible(a,b):
@@ -397,11 +409,23 @@ class Behavior:
         p = self.session.frames[-1]
         return ardy_pose({k:p[k] for k in ('rotations','hipsOffset')})
 
+    def upright(self):
+        return bool(self.session.frames and clearly_upright(self.session.frames[-1]))
+
+    def reject_recovery(self):
+        self.ready = None; self.steps.clear(); self.plan = ''
+        if self.verification_target in ('standing', 'intermediate'):
+            self.verification_prompt = ''; self.verification_since = None; self.verification_target = None
+        self.next_at = max(self.next_at, time.monotonic()+2.)
+
     async def dispatch(self):
         clip = self.ready
         if not clip or not self.eligible(clip.revision) or self.pending: return
         if clip.origin is not None and clip.origin != self.completed_id:
             self.ready = None; self.steps.clear(); return
+        if (self.mode == 'recovery' or clip.transition_target in ('standing', 'intermediate')) and self.upright():
+            self.reject_recovery()
+            await self.status('waiting', 'already_upright'); return
         # Re-check a predicted boundary against the actual displayed pose.
         if clip.origin is not None and not compatible(clip.start, self.pose()):
             self.ready = None
@@ -450,6 +474,9 @@ class Behavior:
                     if time.monotonic()<self.pause_until:await self.status('waiting',str(self.pause_seconds))
                     continue
                 origin, initial = None, self.pose()
+            if origin is None and self.mode == 'recovery' and self.upright():
+                self.reject_recovery()
+                await self.status('waiting', 'already_upright'); continue
             # A bounded short-term plan may continue while recognition runs.
             # New planning always needs a recent observation.
             stage = self.caption_state()
@@ -462,6 +489,8 @@ class Behavior:
         stage = 'planning'; chain_origin = False
         try:
             if not self.valid_work(rev,origin): return
+            if origin is None and self.mode == 'recovery' and self.upright():
+                self.reject_recovery(); await self.status('waiting', 'already_upright'); return
             if self.verification_prompt and self.caption_state(): return
             if initial is None: initial = self.pose()
             chain_origin = bool(origin is not None and self.pending and self.pending.id == origin and self.pending.transition_chain)
@@ -473,7 +502,8 @@ class Behavior:
                 d = await plan(self.ws.app, {'mode':self.mode, 'policy':RECOVERY if self.mode=='recovery' else self.policy or current()['BEHAVIOR_DEFAULT_POLICY'],
                                             'observation':text,'goal':self.goal,'plan':self.plan,'completed':list(self.history),
                                             'playing':self.pending.prompt if self.pending else '',
-                                            'verification_required':self.verification_prompt or None, 'verification_target':self.verification_target})
+                                            'verification_required':self.verification_prompt or None, 'verification_target':self.verification_target,
+                                            'observed_upright': True if origin is None and self.upright() else None})
                 if not self.valid_work(rev,origin): return
                 self.metrics['planning_seconds']=round(time.monotonic()-started,3)
                 progress.info('Autonomous decision session=%s action=%s posture=%s verify=%s wait=%.1f duration=%.1f planning=%.3fs', self.session.id[:8], d['action'], d.get('posture_status') or 'unspecified', d.get('verify_after', False), d['wait'], d['duration'], self.metrics['planning_seconds'])
@@ -482,6 +512,9 @@ class Behavior:
                     self.verification_prompt = ''; self.verification_since = None; self.verification_target = None
                 if self.mode=='autonomous' or d.get('transition_chain'): self.steps.extend(d.get('steps',[]))
             if not self.valid_work(rev,origin): return
+            if (origin is None and d['action'] == 'move' and self.upright()
+                    and (self.mode == 'recovery' or d.get('transition_target') in ('standing', 'intermediate'))):
+                self.reject_recovery(); await self.status('waiting', 'already_upright'); return
             if d.get('verify_after') and origin is not None and not (chain_origin and d.get('transition_chain')):
                 # A prerequisite inferred during playback must be reconsidered
                 # from a fresh idle observation, not the predicted endpoint.
@@ -519,8 +552,6 @@ class Behavior:
             started=time.monotonic();cfg=current();backend=self.ws.app.state.backends[GEN]
             want_spec = self.mode == 'autonomous' or d.get('transition_chain', False)
             payload={'prompt':d['prompt'],'duration':d['duration'],'engine':'ardy','format':'json' if want_spec else 'vrma','planner':'none','use_jev':False,'stream':False,'initialPose':initial}
-            if d.get('transition_target') == 'standing':
-                payload['targetPose'] = standing_target()
             if cfg['GENERATION_STEPS']: payload['steps']=int(cfg['GENERATION_STEPS'])
             end=None
             async with asyncio.timeout(120):

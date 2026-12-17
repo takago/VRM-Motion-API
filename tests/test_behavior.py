@@ -465,13 +465,13 @@ def recovery_step(target='standing', prompt='get up smoothly', **kwargs):
             'prompt':prompt,'duration':3,'wait':20,**kwargs}
 
 
-def test_complete_getup_is_conditioned_and_zero_wait(monkeypatch):
+def test_complete_getup_is_initial_pose_only_and_zero_wait(monkeypatch):
     async def run():
         b,backend,_=context()
         monkeypatch.setattr(behavior,'plan',AsyncMock(return_value=behavior.decision(recovery_step())))
         await b.run(1,'lying on the floor')
         body=backend.post.call_args_list[0].kwargs['json']
-        assert body['duration']==8 and body['targetPose']==behavior.standing_target()
+        assert body['duration']==8 and 'targetPose' not in body
         assert body['initialPose']==b.pose()
         assert b.pending.wait==0 and b.pending.verify_after
         assert not b.steps
@@ -497,7 +497,7 @@ def test_recovery_chain_prefetches_only_prerequisites(monkeypatch,mode):
                 while not b.ready: await asyncio.sleep(.01)
             assert b.ready.verify_after and b.ready.prompt=='rise from kneeling'
             assert planner.await_count==1
-            assert backend.post.call_args_list[2].kwargs['json']['targetPose']==behavior.standing_target()
+            assert 'targetPose' not in backend.post.call_args_list[2].kwargs['json']
             assert backend.post.call_args_list[2].kwargs['json']['initialPose']==first.end
             b.ack({'id':first.id,'revision':1,'status':'finished'})
             b.state({'mode':mode,'policy':'walk naturally','revision':1,'busy':False})
@@ -568,4 +568,65 @@ def test_failed_recovery_prefetch_returns_to_verification(monkeypatch):
         assert first.verify_after and not b.ready and not b.steps
         b.ack({'id':first.id,'revision':1,'status':'finished'})
         assert b.verification_prompt and not b.resume_observed
+    asyncio.run(run())
+
+
+
+def upright_sample(i,t):
+    p = sample(i,t)
+    p['positions'].update({'hips':[0,.9,0], 'head':[0,1.6,0],
+        'leftUpperLeg':[.1,.9,0], 'leftLowerLeg':[.1,.5,0], 'leftFoot':[.1,.1,0],
+        'rightUpperLeg':[-.1,.9,0], 'rightLowerLeg':[-.1,.5,0], 'rightFoot':[-.1,.1,0]})
+    return p
+
+
+def test_upright_veto_geometry():
+    p = upright_sample(0,0)
+    assert behavior.clearly_upright(p)
+    for k,v in p['positions'].items(): p['positions'][k] = [v[0]+10, v[1]+2, v[2]-3]
+    assert behavior.clearly_upright(p)
+    p = upright_sample(0,0); p['positions']['head'] = [0,.9,.7]
+    assert not behavior.clearly_upright(p)
+    p = upright_sample(0,0); p['positions']['leftLowerLeg'] = [.1,.9,.4]
+    assert not behavior.clearly_upright(p)
+    assert not behavior.clearly_upright(sample(0,0))
+
+
+def test_upright_recovery_skips_llm_and_generation(monkeypatch):
+    async def run():
+        b,backend,_ = context(); b.session.add(upright_sample(2,1.1))
+        b.state({'mode':'recovery','policy':'','revision':2,'busy':False})
+        planner = AsyncMock(return_value=behavior.decision(recovery_step()))
+        monkeypatch.setattr(behavior,'plan',planner)
+        await b.run(2,'lying down')
+        planner.assert_not_called(); backend.post.assert_not_called()
+    asyncio.run(run())
+
+
+def test_upright_autonomous_rejects_erroneous_getup_but_allows_dance(monkeypatch):
+    async def run():
+        b,backend,_ = context(); b.session.add(upright_sample(2,1.1))
+        planner = AsyncMock(side_effect=[behavior.decision(recovery_step()), behavior.decision({'action':'move','prompt':'dance','posture_status':'ready'})])
+        monkeypatch.setattr(behavior,'plan',planner)
+        await b.run(1,'lying down')
+        assert planner.call_args.args[1]['observed_upright'] is True
+        backend.post.assert_not_called(); assert b.pending is None
+        b.next_at=0
+        await b.run(1,'standing')
+        assert b.pending and b.pending.prompt=='dance'
+    asyncio.run(run())
+
+
+def test_upright_at_dispatch_drops_prefetched_recovery(monkeypatch):
+    async def run():
+        b,backend,_ = context()
+        monkeypatch.setattr(behavior,'plan',AsyncMock(return_value=behavior.decision(recovery_step('intermediate',steps=[recovery_step()]))))
+        await b.run(1,'lying'); first=b.pending
+        b.state({'mode':'autonomous','policy':'walk naturally','revision':1,'busy':True,'playing_id':first.id})
+        await b.run(1,'kneeling',first.id,first.end); assert b.ready
+        b.ack({'id':first.id,'revision':1,'status':'finished'})
+        b.session.add(upright_sample(2,1.1))
+        b.state({'mode':'autonomous','policy':'walk naturally','revision':1,'busy':False})
+        await b.dispatch()
+        assert not b.ready and not b.pending and not b.steps
     asyncio.run(run())
