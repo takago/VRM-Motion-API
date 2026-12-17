@@ -2,6 +2,7 @@
 import asyncio
 import hmac
 import json
+import logging
 import time
 import uuid
 import httpx
@@ -13,6 +14,7 @@ from .protocol import REC, MODELS
 from .transport import close_response, read_limited
 from .behavior import Behavior
 
+progress=logging.getLogger("uvicorn.error")
 FPS=20
 PATH='/v1/motions/poses/realtime'
 class Session:
@@ -85,6 +87,7 @@ async def recognize_loop(ws,s,backend,window,hop,model,output_language=None,beha
                 if mailbox.full():mailbox.get_nowait()
                 mailbox.put_nowait((epoch,event))
             except (HTTPException,ValueError,KeyError,httpx.HTTPError) as e:
+                progress.warning('Pose recognition failed session=%s error=%s', s.id[:8], type(e).__name__)
                 await ws.send_json({'type':'recognition_error','detail':getattr(e,'detail','Invalid recognition response')})
     finally:
         publisher.cancel();await asyncio.gather(publisher,return_exceptions=True)
@@ -108,6 +111,7 @@ async def pose_socket(ws:WebSocket):
         recognize=hello.get('recognize',False); window=hello.get('window',float(config['RECOGNITION_WINDOW']));hop=hello.get('hop',float(config['RECOGNITION_HOP']));model=hello.get('model','mg-motionllm-m2t')
         if not isinstance(model,str) or type(recognize) is not bool or type(window) not in (int,float) or type(hop) not in (int,float) or not .2<=hop<=window<=9.8 or abs(window*20-round(window*20))>1e-6 or model not in MODELS:raise ValueError('Invalid recognition settings')
         s=ws.app.state.poses.open()
+        progress.info('Pose session=%s recognize=%s window=%s hop=%s', s.id[:8], recognize, window, hop)
         await ws.send_json({'type':'ready','version':1,'session_id':s.id,'bones':BONES,'features':['behavior-v1','behavior-prefetch-v1']})
         if recognize:
             behavior=Behavior(ws,s,window)
@@ -131,7 +135,8 @@ async def pose_socket(ws:WebSocket):
             if len(s.frames)==1 or time.monotonic()-s.ack>=.25:
                 s.ack=time.monotonic();await ws.send_json({'type':'pose_ready','session_id':s.id,'seq':s.frames[-1]['seq'],'time':s.frames[-1]['time']})
     except WebSocketDisconnect:pass
-    except (ValueError,TimeoutError,TypeError,KeyError):
+    except (ValueError,TimeoutError,TypeError,KeyError) as exc:
+        progress.info('Pose connection closed session=%s reason=%s', s.id[:8] if s else '-', type(exc).__name__)
         try:await ws.close(1008)
         except RuntimeError:pass
     finally:

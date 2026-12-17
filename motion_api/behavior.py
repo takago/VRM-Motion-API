@@ -17,6 +17,7 @@ from .pose import ardy_pose, ARDY_BONES, vector
 from .protocol import GEN
 
 logger = logging.getLogger(__name__)
+progress = logging.getLogger("uvicorn.error")
 MAX_CAPTION_AGE = 30.0
 
 RECOVERY = 'When clearly non-standing and idle, return naturally to a relaxed standing pose. If already standing or uncertain, wait.'
@@ -71,6 +72,8 @@ def decision(value, *, allow_steps=True):
         raise PlanningError('A posture transition requires a move')
     if posture == 'uncertain' and action != 'wait':
         raise PlanningError('Uncertain posture requires wait')
+    if posture == 'uncertain':
+        result['wait'] = min(result['wait'], 3.0)
     result['posture_status'] = posture
     result['verify_after'] = action == 'move' and (verify or posture == 'transition')
     if allow_steps:
@@ -138,11 +141,11 @@ async def plan(app, context):
               'Before the requested activity, determine whether the observed physical posture permits it. Ordinary upright dancing, walking and standing exercise require an upright stance; do not perform them lying or sitting. '
               'If the avatar is lying or seated, first generate a physically feasible isolated transition (for example roll to the side, rise to kneeling, then stand as appropriate). Never combine a required get-up with dancing or walking in one clip. '
               'Respect explicit floor, seated or lying activities; do not impose standing when the requested activity does not require it. '
-              'For each new autonomous decision explicitly return posture_status: ready (observations support the activity or its current step), transition (a prerequisite posture change is needed; action=move), or uncertain (insufficient evidence; action=wait). '
+              'Motion captions often describe movement without explicitly saying standing. Absence of that word is NOT evidence of incompatible posture. For normal autonomous movement, continue unless the observation specifically indicates an incompatible posture. Prefer posture_status: ready (observations support the activity or its current step), transition (a prerequisite posture change is needed; action=move), or uncertain (insufficient evidence; action=wait). '
               'Set verify_after=true on any prerequisite or important posture transition, including one in an additional step; otherwise false. For a transition return only that move, no additional steps. '
-              'When verification_required is present, the previous transition was played, NOT proven successful. Inspect the fresh observation after completion. If the intended posture was not reached, plan another feasible transition instead of continuing the activity. If evidence is unclear, wait. '
+              'When verification_required is non-null, explicitly return posture_status; the previous transition was played, NOT proven successful. Inspect the fresh observation after completion. If the intended posture was not reached, plan another feasible transition instead of continuing the activity. If evidence is unclear, wait. '
 
-              'If the observation is ambiguous or no movement is needed, wait. For recovery, never move if already standing or uncertain; when waiting use 20 seconds. '
+              'Use uncertain only for concrete conflicting evidence preventing a feasible next step, not merely missing posture words. In that case wait 2 seconds and reassess. For ordinary autonomous activity prefer movement over an unnecessary wait. For recovery, never move if already standing or uncertain. '
               'Return exactly one JSON object, no Markdown. Use these keys: action (move or wait), goal (short string), plan (short string of remaining steps), '
               'prompt (one physically feasible English body motion, empty if wait), duration (1–10 seconds), wait (0–60 seconds after a move; 2–60 for a wait action). '
               'For continuous activity choose wait=0, preferably 6–10 second clips; pauses must be intentional. '
@@ -167,7 +170,7 @@ async def plan(app, context):
                         except ValueError: raise PlanningError('Invalid upstream JSON response') from None
                     try:
                         result = parse_plan_response(data)
-                        if context.get('mode') == 'autonomous' and result['posture_status'] is None:
+                        if context.get('verification_required') and result['posture_status'] is None:
                             raise PlanningError('Missing posture_status (expected ready, transition or uncertain)')
                         return result
                     except PlanningError as exc:
@@ -231,6 +234,7 @@ class Behavior:
         self.completed_id = None; self.finished_at = None; self.finish_seq = -1
         self.last_status = None; self.metrics = {}; self.resume_observed = False; self.pause_until = 0.; self.pause_seconds = 0.; self.working_prompt = ''
         self.verification_prompt = ''; self.verification_since = None
+        self.last_log_stage = None
 
     def discard(self):
         if self.worker and not self.worker.done() and not self.worker.cancelling(): self.worker.cancel()
@@ -250,6 +254,8 @@ class Behavior:
         if changed:
             self.discard(); self.next_at = 0.; self.metrics = {}
             self.goal = self.plan = ''; self.history.clear()
+            self.last_log_stage = None
+            progress.info('Autonomous state session=%s mode=%s revision=%s busy=%s', self.session.id[:8], mode, rev, busy)
         elif busy and not self.busy and not self.pending and (playing is None or playing != self.completed_id):
             self.discard()
         if busy: self.idle_since = None
@@ -299,6 +305,10 @@ class Behavior:
         next_prompt = self.ready.prompt if self.ready else (self.working_prompt or (self.steps[0]['prompt'] if self.steps else ''))
         info = {'current_prompt':current_prompt,'next_prompt':next_prompt,'goal':self.goal,
                 'queued_steps':len(self.steps),'metrics':dict(self.metrics)}
+        log_stage = (self.revision, stage, detail)
+        if log_stage != self.last_log_stage:
+            self.last_log_stage = log_stage
+            progress.info('Autonomous stage session=%s revision=%s stage=%s detail=%s checkpoint=%s queued=%d', self.session.id[:8], self.revision, stage, detail or '-', bool(self.verification_prompt), len(self.steps))
         value = (self.revision, stage, detail, json.dumps(info, sort_keys=True))
         if value != self.last_status:
             self.last_status = value
@@ -394,6 +404,7 @@ class Behavior:
                                             'verification_required':self.verification_prompt or None})
                 if not self.valid_work(rev,origin): return
                 self.metrics['planning_seconds']=round(time.monotonic()-started,3)
+                progress.info('Autonomous decision session=%s action=%s posture=%s verify=%s wait=%.1f duration=%.1f planning=%.3fs', self.session.id[:8], d['action'], d.get('posture_status') or 'unspecified', d.get('verify_after', False), d['wait'], d['duration'], self.metrics['planning_seconds'])
                 self.goal,self.plan=d['goal'],d['plan']
                 if self.verification_prompt and d.get('posture_status') == 'ready':
                     self.verification_prompt = ''; self.verification_since = None

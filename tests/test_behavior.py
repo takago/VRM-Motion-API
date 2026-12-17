@@ -380,7 +380,42 @@ def test_autonomous_plan_retries_missing_posture_assessment(monkeypatch):
     monkeypatch.setattr(behavior,'client',lambda *_:httpx.AsyncClient(transport=httpx.MockTransport(handler)))
     async def run():
         app=SimpleNamespace(state=SimpleNamespace(languages=SimpleNamespace(slots=asyncio.Semaphore(1))))
-        d=await behavior.plan(app,{'mode':'autonomous','policy':'dance','observation':'lying supine'})
+        d=await behavior.plan(app,{'mode':'autonomous','policy':'dance','observation':'lying supine','verification_required':'roll to side'})
         assert d['verify_after'] and d['prompt']=='get up from the floor'
     asyncio.run(run())
     assert len(calls)==2 and 'Missing posture_status' in calls[1]['messages'][-1]['content']
+
+
+def test_normal_plan_accepts_legacy_response(monkeypatch):
+    from motion_api.settings import DEFAULTS
+    calls=[]
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(200,json=completion('{"action":"move","prompt":"dance","wait":0}'))
+    monkeypatch.setattr(behavior,'current',lambda:{**DEFAULTS,'LLM_BASE_URL':'http://test/v1'})
+    monkeypatch.setattr(behavior,'client',lambda *_:httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    async def run():
+        app=SimpleNamespace(state=SimpleNamespace(languages=SimpleNamespace(slots=asyncio.Semaphore(1))))
+        d=await behavior.plan(app,{'mode':'autonomous','policy':'dance','observation':'swings arms'})
+        assert d['action']=='move' and d['posture_status'] is None and not d['verify_after']
+    asyncio.run(run())
+    assert len(calls)==1
+
+
+def test_uncertain_wait_short_intentional_wait_preserved():
+    assert behavior.decision({'action':'wait','posture_status':'uncertain','wait':60})['wait']==3
+    assert behavior.decision({'action':'wait','posture_status':'ready','wait':60})['wait']==60
+
+
+def test_stage_logging_deduplicated(caplog):
+    import logging
+    async def run():
+        b,_,_=context()
+        with caplog.at_level(logging.INFO,logger='uvicorn.error'):
+            await b.status('recognition')
+            b.metrics['recognition_seconds']=1
+            await b.status('recognition')
+            await b.status('planning')
+        assert sum('stage=recognition' in x.message for x in caplog.records)==1
+        assert sum('stage=planning' in x.message for x in caplog.records)==1
+    asyncio.run(run())
