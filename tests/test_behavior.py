@@ -112,3 +112,56 @@ def test_planning_failure_reports_stage(monkeypatch):
         assert 'private detail' not in event['detail']
         backend.post.assert_not_called()
     asyncio.run(run())
+
+
+def completion(content, finish_reason='stop'):
+    return {'choices': [{'message': {'content': content}, 'finish_reason': finish_reason}]}
+
+
+@pytest.mark.parametrize('content', [
+    '{"action":"move","prompt":"wave","plan":["wave","rest"],"duration":"4","wait":0}',
+    '```json\n{"action":"MOVE","prompt":"wave"}\n```',
+    '<think>Reasoning with { braces }</think>\nHere is the plan: {"action":"move","prompt":"wave"}',
+    [{'type':'text','text':'{"action":"move","prompt":"wave"}'}],
+])
+def test_real_completion_shapes(content):
+    d=behavior.parse_plan_response(completion(content))
+    assert d['action']=='move' and d['prompt']=='wave' and 2<=d['wait']<=60
+
+
+@pytest.mark.parametrize('content,reason', [
+    (None,'empty content'), ('plain text','no JSON object'),
+    ('{"action":"move"}','Missing motion prompt'),
+    ('{"action":"wait"} {"action":"move","prompt":"wave"}','multiple JSON objects'),
+    ('{"action":"move","broken": {"action":"wait"}','malformed JSON'),
+])
+def test_completion_safe_errors(content,reason):
+    with pytest.raises(behavior.PlanningError,match=reason):
+        behavior.parse_plan_response(completion(content))
+
+
+def test_plan_http_retry(monkeypatch):
+    from motion_api.settings import DEFAULTS
+    calls=[]
+    def handler(request):
+        import json
+        calls.append(json.loads(request.content))
+        return httpx.Response(200,json=completion('not JSON' if len(calls)==1 else '{"action":"move","prompt":"wave","plan":["wave","rest"],"wait":0}'))
+    monkeypatch.setattr(behavior,'current',lambda:{**DEFAULTS,'LLM_BASE_URL':'http://test/v1'})
+    monkeypatch.setattr(behavior,'client',lambda *_:httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    async def run():
+        app=SimpleNamespace(state=SimpleNamespace(languages=SimpleNamespace(slots=asyncio.Semaphore(1))))
+        d=await behavior.plan(app,{'policy':'wave'})
+        assert d['prompt']=='wave' and d['plan']=='wave; rest' and d['wait']==2
+    asyncio.run(run())
+    assert len(calls)==2 and 'no JSON object' in calls[1]['messages'][-1]['content']
+
+
+def test_planning_diagnostic_is_visible(monkeypatch):
+    async def run():
+        b,backend,ws=context()
+        monkeypatch.setattr(behavior,'plan',AsyncMock(side_effect=behavior.PlanningError('Invalid action (expected move or wait)')))
+        await b.run(1,'standing')
+        assert ws.send_json.call_args.args[0]['detail']=='Invalid action (expected move or wait)'
+        backend.post.assert_not_called()
+    asyncio.run(run())
