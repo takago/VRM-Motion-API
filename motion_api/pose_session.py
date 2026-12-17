@@ -24,7 +24,9 @@ class Session:
         p=frame(value)
         if self.frames and (p['seq']<=self.frames[-1]['seq'] or p['time']<=self.frames[-1]['time']): raise ValueError('Non-monotonic pose frame')
         now=time.monotonic()
-        if self.frames and (now-self.arrival>1 or p['time']-self.frames[-1]['time']>1): self.frames.clear();self.epoch+=1
+        if self.frames and (now-self.arrival>1 or p['time']-self.frames[-1]['time']>1):
+            progress.info('Pose history reset session=%s arrival_gap=%.3fs sample_gap=%.3fs', self.id[:8], now-self.arrival, p['time']-self.frames[-1]['time'])
+            self.frames.clear();self.epoch+=1
         self.arrival=now; self.frames.append(p)
         while len(self.frames)>1 and p['time']-self.frames[0]['time']>10.1: self.frames.popleft()
         self.changed.set()
@@ -61,16 +63,29 @@ async def recognize_loop(ws,s,backend,window,hop,model,output_language=None,beha
             epoch,event=await mailbox.get()
             from .settings import current
             target=output_language or current()['OUTPUT_LANGUAGE']
-            if target!='en':event=await ws.app.state.languages.caption(event,target)
+            if target!='en':
+                try: event=await ws.app.state.languages.caption(event,target)
+                except Exception as exc:
+                    # Translation is a display feature; raw recognition must
+                    # continue even when the display language service fails.
+                    progress.warning('Pose caption translation failed session=%s error=%s', s.id[:8], type(exc).__name__)
             if s.epoch==epoch:await ws.send_json(event)
     publisher=asyncio.create_task(publish())
-    last=-float('inf')
+    last=-float('inf'); last_epoch=-1; last_log=0.
     try:
         while True:
             await s.changed.wait(); s.changed.clear()
             if publisher.done():await publisher
+            if s.epoch!=last_epoch: last=-float('inf'); last_epoch=s.epoch
             item=s.window(window)
-            if item is None or item[0]-last<hop-.001:continue
+            if item is None:
+                now=time.monotonic()
+                if behavior is not None and behavior.mode!='off' and now-last_log>=5:
+                    last_log=now
+                    span=s.frames[-1]['time']-s.frames[0]['time'] if s.frames else 0.
+                    progress.info('Pose recognition collecting session=%s frames=%d span=%.2fs required=%.2fs',s.id[:8],len(s.frames),span,window)
+                continue
+            if item[0]-last<hop-.001:continue
             end,positions=item;last=end;epoch=s.epoch
             try:
                 started=time.monotonic()
@@ -83,6 +98,8 @@ async def recognize_loop(ws,s,backend,window,hop,model,output_language=None,beha
                 if behavior is not None:
                     behavior.caption=(end,end-window,text)
                     behavior.metrics['recognition_seconds']=round(time.monotonic()-started,3)
+                if behavior is not None and behavior.mode!='off':
+                    progress.info('Pose recognition completed session=%s elapsed=%.3fs',s.id[:8],time.monotonic()-started)
                 event={'type':'caption','start':end-window,'end':end,'text':text,'model':model}
                 if mailbox.full():mailbox.get_nowait()
                 mailbox.put_nowait((epoch,event))
@@ -126,15 +143,14 @@ async def pose_socket(ws:WebSocket):
                     if event['type']=='behavior_state':behavior.state(event)
                     else:behavior.ack(event)
                 continue
-            previous_time = s.frames[-1]['time'] if s.frames else None
+            previous_epoch = s.epoch
             s.add(event)
-            if behavior is not None and previous_time is not None and len(s.frames)==1:
-                behavior.caption = None
-                behavior.discard()
+            if behavior is not None: behavior.pose_received(reset=s.epoch!=previous_epoch)
             # First frame ACK: clients must not use a session before data arrived.
             if len(s.frames)==1 or time.monotonic()-s.ack>=.25:
                 s.ack=time.monotonic();await ws.send_json({'type':'pose_ready','session_id':s.id,'seq':s.frames[-1]['seq'],'time':s.frames[-1]['time']})
-    except WebSocketDisconnect:pass
+    except WebSocketDisconnect as exc:
+        progress.info('Pose connection disconnected session=%s code=%s', s.id[:8] if s else '-', exc.code)
     except (ValueError,TimeoutError,TypeError,KeyError) as exc:
         progress.info('Pose connection closed session=%s reason=%s', s.id[:8] if s else '-', type(exc).__name__)
         try:await ws.close(1008)

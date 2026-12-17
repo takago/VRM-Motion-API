@@ -283,10 +283,31 @@ class Behavior:
         elif status in ('rejected', 'stopped'):
             self.discard(); self.next_at = time.monotonic()+.5
 
-    def live(self, rev):
+    def live_block(self, rev):
         now = time.monotonic()
-        return (rev == self.revision and self.mode != 'off' and now-self.state_at < 1.5
-                and now-self.session.arrival < 1 and bool(self.session.frames))
+        if rev != self.revision or self.mode == 'off': return 'inactive_revision'
+        if now-self.state_at >= 1.5: return 'state_heartbeat_stale'
+        if not self.session.frames: return 'no_pose_frames'
+        if now-self.session.arrival >= 1: return 'pose_stream_stale'
+        return None
+
+    def live(self, rev):
+        return self.live_block(rev) is None
+
+    def idle_block(self):
+        if self.busy: return 'client_busy'
+        if self.idle_since is None: return 'idle_pose_not_received'
+        if self.session.frames and self.session.frames[-1]['seq'] <= self.finish_seq: return 'awaiting_post_playback_frame'
+        return ''
+
+    def pose_received(self, reset=False):
+        # A fresh frame can arrive before the next state heartbeat, especially
+        # after a reconnect or a history reset. Recover the idle marker here.
+        if reset:
+            self.caption = None
+            self.discard()
+        if not self.busy and self.idle_since is None:
+            self.idle_since = self.session.frames[-1]['time']
 
     def eligible(self, rev):
         return (self.live(rev) and not self.busy and self.idle_since is not None
@@ -327,6 +348,15 @@ class Behavior:
         if self.session.frames[-1]['time']-end > MAX_CAPTION_AGE: return 'stale_recognition'
         return None
 
+    def caption_detail(self):
+        if not self.caption: return 'no_recognition_result'
+        end, start, text = self.caption
+        if not isinstance(text, str) or not text.strip(): return 'empty_recognition_result'
+        if self.verification_prompt and (self.verification_since is None or self.idle_since is None or start < max(self.verification_since, self.idle_since)-.001):
+            return 'awaiting_post_transition_window'
+        if self.session.frames[-1]['time']-end > MAX_CAPTION_AGE: return 'recognition_result_stale'
+        return 'awaiting_full_idle_window'
+
     def pose(self):
         p = self.session.frames[-1]
         return ardy_pose({k:p[k] for k in ('rotations','hipsOffset')})
@@ -359,9 +389,10 @@ class Behavior:
                 self.discard(); self.next_at=time.monotonic()+.5
             if self.worker and self.worker.done():
                 await asyncio.gather(self.worker, return_exceptions=True); self.worker=None
-            if not self.live(self.revision):
+            blocked = self.live_block(self.revision)
+            if blocked:
                 if self.worker or self.ready or self.pending: self.discard()
-                await self.status('pose'); continue
+                await self.status('pose', blocked); continue
             if self.ready:
                 if self.pending: await self.status('prefetched')
                 elif self.eligible(self.revision) and time.monotonic()>=self.next_at: await self.dispatch()
@@ -374,7 +405,7 @@ class Behavior:
                 origin, initial = p.id, p.end
             else:
                 if not self.eligible(self.revision):
-                    await self.status('busy' if self.busy else 'pose');continue
+                    await self.status('busy' if self.busy else 'pose', self.idle_block());continue
                 if time.monotonic()<self.next_at:
                     if time.monotonic()<self.pause_until:await self.status('waiting',str(self.pause_seconds))
                     continue
@@ -383,7 +414,7 @@ class Behavior:
             # New planning always needs a recent observation.
             stage = self.caption_state()
             if stage and (self.verification_prompt or not self.steps or self.mode=='recovery' or stage=='stale_recognition'):
-                await self.status(stage);continue
+                await self.status(stage, self.caption_detail());continue
             text = self.caption[2] if self.caption else ''
             self.worker = asyncio.create_task(self.run(self.revision,text,origin,initial))
 

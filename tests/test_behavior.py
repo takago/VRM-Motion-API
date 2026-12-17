@@ -419,3 +419,42 @@ def test_stage_logging_deduplicated(caplog):
         assert sum('stage=recognition' in x.message for x in caplog.records)==1
         assert sum('stage=planning' in x.message for x in caplog.records)==1
     asyncio.run(run())
+
+
+def test_pose_block_diagnostics_and_idle_marker_recovery():
+    b,_,_=context()
+    assert b.live_block(1) is None
+    b.state_at-=2
+    assert b.live_block(1)=='state_heartbeat_stale'
+    b.state_at=time.monotonic();b.session.arrival-=2
+    assert b.live_block(1)=='pose_stream_stale'
+    b.session.add(sample(2,1.1));b.pose_received(reset=True)
+    assert b.eligible(1) and b.idle_since==1.1
+    assert b.caption is None
+    b.busy=True
+    assert b.idle_block()=='client_busy' and not b.eligible(1)
+    b.busy=False;b.idle_since=None
+    assert b.idle_block()=='idle_pose_not_received'
+    b.pose_received();assert b.eligible(1)
+
+
+def test_translation_failure_does_not_stop_recognition(monkeypatch):
+    from motion_api.pose_session import recognize_loop
+    async def run():
+        b,_,ws=context()
+        ws.app.state.languages=SimpleNamespace(caption=AsyncMock(side_effect=RuntimeError('translation error')))
+        rec=SimpleNamespace(post=AsyncMock(side_effect=lambda *a,**k:httpx.Response(200,json={'text':'standing'})))
+        task=asyncio.create_task(recognize_loop(ws,b.session,rec,.2,.2,'mg-motionllm-m2t','ja',b))
+        try:
+            for i in range(2,7):b.session.add(sample(i,1+i/20))
+            async with asyncio.timeout(2):
+                while not ws.send_json.called:await asyncio.sleep(.01)
+            end=b.caption[0]
+            for i in range(7,12):b.session.add(sample(i,1+i/20))
+            async with asyncio.timeout(2):
+                while b.caption[0]<=end or ws.send_json.await_count<2:await asyncio.sleep(.01)
+            assert rec.post.await_count>=2
+            assert ws.send_json.call_args.args[0]['text']=='standing'
+        finally:
+            task.cancel();await asyncio.gather(task,return_exceptions=True)
+    asyncio.run(run())
