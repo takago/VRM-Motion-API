@@ -2,7 +2,7 @@
 
 ## Connection and security
 
-- Connect to `/v1/motions/poses/realtime` with the same Bearer key as the REST API. Native clients should use TLS for remote connections. Same-origin Motion Studio may use `api_key` in its first WebSocket message; arbitrary browser origins are rejected.
+- Connect to `/v1/motions/poses/realtime` with the same Bearer key as the REST API. Native clients should use TLS for remote connections. Same-origin VRM Motion Engine WebConsole may use `api_key` in its first WebSocket message; arbitrary browser origins are rejected.
 - Send `{"type":"start","version":1,"recognize":false}`. Optional `window` (default 4 s, 0.2–9.8 in 0.05-second increments), `hop` (default 2 s, 0.2–window) and `model` (`mg-motionllm-m2t` or `mg-motionllm-m2dt`). Recognition is opt-in.
 - The Engine responds with `{"type":"ready","version":1,"session_id":"...","bones":[...]}`. This ID is an unguessable capability within the authenticated Engine; do not publish it. Use a separate socket per avatar. Maximum 32 sessions per process. A session is deleted when its connection closes. Do not use multiple worker processes without implementing shared state.
 - Wait for `pose_ready` (contains session_id, seq, time) before referencing a session. ACKs are periodically refreshed. Five seconds with no input closes the stream. Reconnect creates a new ID.
@@ -31,4 +31,4 @@ REST `POST /v1/motions/generations` and `/v1/motions/captures` accept `session_i
 
 ## Deployment
 
-Update the Engine and video-to-vrma, vrma-to-text, voice-to-vrma together. Rebuild the Docker images (the Engine Dockerfile compiles Motion Studio sources). If running the Engine directly, run `make build-ui`. The original checked-in UI bundle is retained until rebuilt. For access through OpenAI-Compat-Gateway use its existing backend/passthrough key and generic WebSocket forwarding; standard keys do not permit the custom WebSocket endpoint.
+Update the Engine and video-to-vrma, vrma-to-text, voice-to-vrma together. Rebuild the Docker images (the Engine Dockerfile compiles VRM Motion Engine WebConsole sources). If running the Engine directly, run `make build-ui`. The original checked-in UI bundle is retained until rebuilt. For access through OpenAI-Compat-Gateway use its existing backend/passthrough key and generic WebSocket forwarding; standard keys do not permit the custom WebSocket endpoint.

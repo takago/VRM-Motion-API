@@ -12,7 +12,7 @@ After a `start` handshake with `version: 1` and `recognize: true`, look for `beh
 
 The server returns `behavior_motion` with `id`, `revision`, `goal`, `prompt`, and `vrma` (base64 GLB, maximum decoded size 8 MiB). Validate it, load it only when the same session/revision is still available, play once, and send a `behavior_ack` with `id`, `revision` and `status` (`finished`, `stopped` or `rejected`). Report busy during loading/playback. The next decision uses a new observation, goal, plan and bounded history. `behavior_error` signals a planning/generation failure. Never execute arbitrary text as code. Real navigation, collision and display boundaries are client responsibilities; this protocol does not provide navigation coordinates or environment perception.
 
-Motion Studio: connect and load a VRM; select the behavior mode and apply a policy. This enables recognition and pauses manual playback. Manual Studio actions switch behavior off. Backend failures and ambiguous captions may cause waiting. The Studio controls require rebuilding the bundled UI (`make build-ui`).
+VRM Motion Engine WebConsole: connect and load a VRM; select the behavior mode and apply a policy. This enables recognition and pauses manual playback. Manual WebConsole actions switch behavior off. Backend failures and ambiguous captions may cause waiting. The WebConsole controls require rebuilding the bundled UI (`make build-ui`).
 
 
 ## v0.14.0 — pipelined autonomous behavior

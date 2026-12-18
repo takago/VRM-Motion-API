@@ -12,7 +12,7 @@ It enables endless motion generation, keeping avatars moving by continuously gen
 
 Designed as a general-purpose motion engine, it can be integrated into games, Unity, web applications, and AI agents beyond FusionVRM.
 
-With REST API, MCP, real-time streaming, and Docker support, you can quickly get started and explore its capabilities using the included Motion Studio.
+With REST API, MCP, real-time streaming, and Docker support, you can quickly get started and explore its capabilities using the included VRM Motion Engine WebConsole.
 
 [日本語](README.md) · [Releases](https://github.com/takago/VRM-Motion-Engine/releases)
 
@@ -29,7 +29,7 @@ Keep VRM avatars moving indefinitely by continuously generating new motions whil
 
 Unlike looping prerecorded animations, VRM-Motion-Engine enables an ongoing sequence of newly generated motions, making it suitable for autonomous AI characters, interactive avatars, and games.
 
-Try this feature directly in the included Motion Studio using its automatic continuous generation mode.
+Try this feature directly in the included VRM Motion Engine WebConsole using its automatic continuous generation mode.
 
 ## Quick start
 
@@ -62,7 +62,7 @@ Generation and capture use GPU 0 by default; recognition uses the CPU. The first
 
 Set `VIDEO_ENABLED=1` or `0` in `.env` to enable or disable capture for `make up`. The explicit `make up-all` and `make up-capture` targets enable video and start the local capture service. Run `make down` before reducing the set of running services. See [setup](docs/setup.md) for GPU selection and external servers (Japanese).
 
-## Try Motion Studio
+## Try VRM Motion Engine WebConsole
 
 Open **[http://127.0.0.1:28003/](http://127.0.0.1:28003/)**. The bundled Milo avatar and waving animation can be played without an API key. For AI features, retrieve your key and enter it in the API connection dialog:
 
@@ -74,7 +74,9 @@ Generate: enter `Wave your right hand.` and generate/play. Recognize: select M2T
 
 For a remote server, run `ssh -N -L 28003:127.0.0.1:28003 user@server` on your local computer and open the same URL. Browser camera and microphone access require localhost or HTTPS.
 
-![Motion Studio (generation and recognition view)](docs/motion-studio.png)
+![VRM Motion Engine WebConsole (generation and recognition view)](docs/motion-studio.png)
+
+*Screenshot shows the previous UI name.*
 
 ## Optional: spoken commands
 
@@ -95,7 +97,7 @@ make config
 make up-generation
 ```
 
-Turn the microphone on once in Motion Studio and issue successive spoken commands with automatic Silero VAD endpoint detection, or upload an audio file. Spoken commands require the generation backend.
+Turn the microphone on once in VRM Motion Engine WebConsole and issue successive spoken commands with automatic Silero VAD endpoint detection, or upload an audio file. Spoken commands require the generation backend.
 
 ## API and maintenance
 
@@ -108,7 +110,7 @@ Turn the microphone on once in Motion Studio and issue successive spoken command
 
 ## Documentation
 
-Detailed guides are currently in Japanese: [Setup and troubleshooting](docs/setup.md), [Motion Studio](docs/studio.md), [Capture](CAPTURE.md), [Voice](docs/voice.md), [REST API and MCP](docs/api.md), [Development](docs/development.md).
+Detailed guides are currently in Japanese: [Setup and troubleshooting](docs/setup.md), [VRM Motion Engine WebConsole](docs/studio.md), [Capture](CAPTURE.md), [Voice](docs/voice.md), [REST API and MCP](docs/api.md), [Development](docs/development.md).
 
 Third-party models and dependencies retain their own licenses. The default capture model is InstantHMR `medium-commercial`. See the backend repositories and the [WebUI NOTICE](motion_api/ui/NOTICE.txt).
 
@@ -118,4 +120,4 @@ Clients can publish actual avatar poses over `WS /v1/motions/poses/realtime`. Ge
 
 ## v0.12.0 — managed settings and multilingual motion
 
-The new Settings link in Motion Studio manages shared LLM/ASR, languages, backend connections, and motion defaults. Set a separate `MOTION_ADMIN_KEY` (never reuse the motion key). Settings are stored in a private persistent volume; read responses never return API keys. Use HTTPS or localhost. Set `OUTPUT_LANGUAGE=ja` or another supported language, and configure an OpenAI-compatible LLM. Request language overrides take precedence. The Engine translates model-facing prompts and user-facing captions; standalone model APIs remain compatible. Model startup settings are exported via host-side `make apply-settings` and applied on the next normal Compose deployment, without exposing the Docker socket. See the Japanese README for setup details.
+The new Settings link in VRM Motion Engine WebConsole manages shared LLM/ASR, languages, backend connections, and motion defaults. Set a separate `MOTION_ADMIN_KEY` (never reuse the motion key). Settings are stored in a private persistent volume; read responses never return API keys. Use HTTPS or localhost. Set `OUTPUT_LANGUAGE=ja` or another supported language, and configure an OpenAI-compatible LLM. Request language overrides take precedence. The Engine translates model-facing prompts and user-facing captions; standalone model APIs remain compatible. Model startup settings are exported via host-side `make apply-settings` and applied on the next normal Compose deployment, without exposing the Docker socket. See the Japanese README for setup details.

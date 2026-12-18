@@ -1,8 +1,8 @@
-# Motion Studioの操作
+# VRM Motion Engine WebConsoleの操作
 
 [READMEに戻る](../README.md) · [キャプチャ操作](../CAPTURE.md#webui) · [音声指示](voice.md)
 
-## Motion Studio
+## VRM Motion Engine WebConsole
 
 ### おまかせ連続
 

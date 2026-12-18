@@ -160,7 +160,7 @@ def build_server(store, health, generate, recognize, request_type, capture=None,
                                 root_motion: bool = False, initialPose: dict | None = None, session_id: str | None = None) -> dict[str, object]:
             """Start recording a configured network video source, not an arbitrary URL or browser camera. Returns capture id; send video separately."""
             if source == 'browser-camera':
-                raise HTTPException(400, 'Use Motion Studio for browser camera')
+                raise HTTPException(400, 'Use VRM Motion Engine WebConsole for browser camera')
             body = CaptureStart(source=source, fps=fps, max_duration=duration,
                                 root_motion=root_motion, preview=False, initialPose=initialPose)
             from .pose import resolve

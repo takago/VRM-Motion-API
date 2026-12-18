@@ -420,7 +420,7 @@ local(async () => {
 });
 
 
-// Capture shares the player, authentication and busy state with Motion Studio.
+// Capture shares the player, authentication and busy state with VRM Motion Engine WebConsole.
 window.motionCaptureStudio = {
   authenticated: connection.authenticated,
   available: () => player.ready && !loading && !busy && !voiceSession,

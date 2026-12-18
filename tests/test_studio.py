@@ -11,7 +11,7 @@ def test_studio_permissions(monkeypatch):
     with TestClient(app) as client:
         home = client.get("/")
         assert home.status_code == 200
-        assert "Motion Studio" in home.text
+        assert "VRM Motion Engine WebConsole" in home.text
         assert "frame-ancestors 'none'" in home.headers["content-security-policy"]
         for url in ("/", "/ui/style.css", "/ui/app.js", "/ui/NOTICE.txt"):
             response = client.get(url)

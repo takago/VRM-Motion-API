@@ -12,7 +12,7 @@ VRM-Motion-Engineは，自律型AIキャラクターシステム [FusionVRM](htt
 
 FusionVRMに限らず，ゲーム，Unity，Webアプリケーション，AIエージェントなどから利用できる汎用モーション処理基盤です．
 
-REST API・MCP・リアルタイムストリーミングに対応し，Dockerで簡単に導入できます．付属のMotion Studioですぐに各機能を体験できます．
+REST API・MCP・リアルタイムストリーミングに対応し，Dockerで簡単に導入できます．付属のVRM Motion Engine WebConsoleですぐに各機能を体験できます．
 
 [English](README.en.md) · [Release](https://github.com/takago/VRM-Motion-Engine/releases) · [詳しい使い方](#ドキュメント)
 
@@ -29,7 +29,7 @@ VRM-Motion-Engineは，モーションを次々と生成しながら，VRMキャ
 
 既存のアニメーションの繰り返し再生ではなく，再生と並行して新しいモーションを生成します．自律型AIキャラクターや対話型アバター，ゲームなどへの応用が可能です．
 
-付属のMotion Studioでは「おまかせ連続」を選択するだけで，この機能を体験できます．
+付属のVRM Motion Engine WebConsoleでは「おまかせ連続」を選択するだけで，この機能を体験できます．
 
 ## クイックスタート
 
@@ -86,7 +86,9 @@ sed -n 's/^MOTION_API_KEY=//p' .env
 
 遠隔サーバの場合は手元のPCで `ssh -N -L 28003:127.0.0.1:28003 user@server` を実行し，同じURLを開きます．Cameraとマイクの利用にはHTTPSまたはlocalhostが必要です．
 
-![Motion Studio（生成・認識画面の例）](docs/motion-studio.png)
+![VRM Motion Engine WebConsole（生成・認識画面の例）](docs/motion-studio.png)
+
+※ 画面例は改名前のものです．
 
 ## 音声指示を使う
 
@@ -144,7 +146,7 @@ REST APIとMCPは同じホストとAPIキーを利用します．
 | 文書 | 内容 |
 |---|---|
 | [導入・設定](docs/setup.md) | GPUの指定，更新，遠隔利用，トラブル対策 |
-| [Motion Studio](docs/studio.md) | 連続生成，再生，VRM・VRMA操作 |
+| [VRM Motion Engine WebConsole](docs/studio.md) | 連続生成，再生，VRM・VRMA操作 |
 | [キャプチャ](CAPTURE.md) | Camera，SRT/RTSP/RTP，録画，API |
 | [音声指示](docs/voice.md) | ASR・LLM，TLS，API |
 | [REST API・MCP](docs/api.md) | curl，SSE，WebSocket，署名付きURL |
@@ -163,11 +165,11 @@ Text/Voice/Videoの生成・推定APIでは `session_id` でセッションの�
 明示的な `initialPose` があればそちらを優先します．切断または1秒以上更新されていないセッションは409を返します．
 単発のVRMA入出力と従来の20ボーン `initialPose` は維持します．
 詳細は [姿勢ストリーム仕様](docs/pose-stream-v1.md) を参照してください．
-Motion Studioの連続認識は初期値OFFです．有効化すると現在表示している骨格の履歴から認識結果を出力します．
+VRM Motion Engine WebConsoleの連続認識は初期値OFFです．有効化すると現在表示している骨格の履歴から認識結果を出力します．
 
 ## v0.12.0 — 統合設定・多言語モーション
 
-Motion Studio の「統合設定」から共通 LLM/ASR，言語，生成・認識・映像の各サービス設定を管理できます．既存 `.env` は初期値として使用され，WebUI で保存した設定が優先されます．設定は `motion-settings` ボリューム内の権限0600のJSONに保存されます（暗号化保存ではありません）．
+VRM Motion Engine WebConsole の「統合設定」から共通 LLM/ASR，言語，生成・認識・映像の各サービス設定を管理できます．既存 `.env` は初期値として使用され，WebUI で保存した設定が優先されます．設定は `motion-settings` ボリューム内の権限0600のJSONに保存されます（暗号化保存ではありません）．
 
 - `MOTION_ADMIN_KEY` を通常の `MOTION_API_KEY` と異なる十分長い値に設定してください．既存環境では自動追加しません．新規 `make init` では両方を生成します．
 - `/ui/settings.html` は管理者キーで接続します．HTTPS または localhost を利用してください．通常のモーションキーでは管理APIを呼べません．APIキーの取得は不可です．
